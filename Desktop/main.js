@@ -343,7 +343,8 @@ function downloadBuffer(urlString, redirectsLeft = 5) {
       parsedUrl = new URL(urlString);
       const hostname = parsedUrl.hostname.toLowerCase();
       const allowedCloudinaryHost = hostname === 'res.cloudinary.com' || hostname.endsWith('.cloudinary.com') || hostname.endsWith('.cloudinary.net');
-      if (parsedUrl.protocol !== 'https:' || !allowedCloudinaryHost) throw new Error('Starter code must use an approved HTTPS Cloudinary URL.');
+      const allowedSupabaseObject = hostname.endsWith('.supabase.co') && parsedUrl.pathname.startsWith('/storage/v1/object/sign/');
+      if (parsedUrl.protocol !== 'https:' || (!allowedCloudinaryHost && !allowedSupabaseObject)) throw new Error('Starter code must use an approved HTTPS cloud storage URL.');
     } catch (error) {
       reject(error);
       return;

@@ -10,7 +10,10 @@ export function trustedFileUrl(value) {
       || hostname.endsWith('.cloudinary.com')
       || hostname.endsWith('.cloudinary.net')
     );
-    if (url.origin === backendOrigin || isCloudinary) return url.toString();
+    const isSupabaseSignedObject = url.protocol === 'https:'
+      && hostname.endsWith('.supabase.co')
+      && url.pathname.startsWith('/storage/v1/object/sign/');
+    if (url.origin === backendOrigin || isCloudinary || isSupabaseSignedObject) return url.toString();
   } catch {
     // Invalid and relative URLs are not trusted file destinations.
   }

@@ -32,11 +32,11 @@ export const getQueue = async (req, res) => {
       ORDER BY e.submitted_at DESC NULLS LAST
     `, [departmentId]);
 
-    const rows = result.rows.map(row => ({
+    const rows = await Promise.all(result.rows.map(async row => ({
       ...row,
-      exam_paper_url: row.exam_paper_url ? getFileUrl(req, row.exam_paper_url) : null,
-      rubric_url: row.rubric_url ? getFileUrl(req, row.rubric_url) : null
-    }));
+      exam_paper_url: row.exam_paper_url ? await getFileUrl(req, row.exam_paper_url) : null,
+      rubric_url: row.rubric_url ? await getFileUrl(req, row.rubric_url) : null
+    })));
 
     res.status(200).json({ status: 'success', queue: rows });
   } catch (error) {

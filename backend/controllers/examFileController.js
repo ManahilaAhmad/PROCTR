@@ -1,5 +1,5 @@
 import pool from '../db.js';
-import { getFileUrl } from '../middleware/upload.js';
+import { getFileUrl, storeUploadedFile } from '../middleware/upload.js';
 
 /* ===========================================================
    UPLOAD EXAM ATTACHMENT (question_paper, rubric, starter_file, word_template)
@@ -20,7 +20,7 @@ export const uploadExamFile = async (req, res) => {
     return res.status(400).json({ status: 'error', message: `Invalid file_type. Must be one of: ${validTypes.join(', ')}` });
   }
 
-  const fileUrl = getFileUrl(req, req.file);
+  const fileUrl = await storeUploadedFile(req, req.file, file_type, { examId: exam_id });
   const originalName = req.file.originalname;
 
   try {
@@ -83,7 +83,8 @@ export const getExamFiles = async (req, res) => {
       ORDER BY uploaded_at DESC
     `, [examId]);
 
-    res.status(200).json({ status: 'success', files: result.rows });
+    const files = await Promise.all(result.rows.map(async row => ({ ...row, file_path: await getFileUrl(req, row.file_path) })));
+    res.status(200).json({ status: 'success', files });
   } catch (error) {
     console.error('Error fetching exam files:', error);
     res.status(500).json({ status: 'error', message: 'Failed to fetch exam files.' });

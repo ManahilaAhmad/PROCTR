@@ -1,6 +1,6 @@
 import pool from '../db.js';
 import ensureCoordinatorTimetableSchema from '../service/coordinatorTimetableSchema.js';
-import { upload, getFileUrl } from '../middleware/upload.js';
+import { upload, getFileUrl, storeUploadedFile } from '../middleware/upload.js';
 
 async function notifyDepartmentHods(examId) {
   const recipients = await pool.query(`
@@ -116,10 +116,10 @@ export const getSchedule = async (req, res) => {
       ORDER BY COALESCE(es.exam_date, e.proposed_date, e.created_at) DESC
     `, [teacherId]);
 
-    const rows = result.rows.map(row => ({
+    const rows = await Promise.all(result.rows.map(async row => ({
       ...row,
-      exam_paper_url: row.exam_paper_url ? getFileUrl(req, row.exam_paper_url) : null
-    }));
+      exam_paper_url: row.exam_paper_url ? await getFileUrl(req, row.exam_paper_url) : null
+    })));
 
     res.status(200).json({ status: 'success', schedule: rows });
   } catch (error) {
@@ -242,7 +242,7 @@ export const uploadPaper = async (req, res) => {
     }
 
     // Resolve URL: Cloudinary URL if Cloudinary is active, local URL otherwise
-    const fileUrl = getFileUrl(req, req.file);
+    const fileUrl = await storeUploadedFile(req, req.file, 'question-papers', { examId: req.body?.exam_id });
 
     const teacherRes = await pool.query(`
       SELECT e.teacher_id

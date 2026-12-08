@@ -1428,7 +1428,8 @@ async function loadQuestionPaperPreview(iframe, paperUrl, sessionCode) {
   const hostname = parsed.hostname.toLowerCase();
   const isBackend = parsed.origin === new URL(SOCKET_BASE).origin;
   const isCloudinary = parsed.protocol === 'https:' && (hostname === 'res.cloudinary.com' || hostname.endsWith('.cloudinary.com') || hostname.endsWith('.cloudinary.net'));
-  if (!isBackend && !isCloudinary) throw new Error('Question paper uses an untrusted file location.');
+  const isSupabaseStorage = parsed.protocol === 'https:' && hostname.endsWith('.supabase.co') && parsed.pathname.startsWith('/storage/v1/object/sign/');
+  if (!isBackend && !isCloudinary && !isSupabaseStorage) throw new Error('Question paper uses an untrusted file location.');
 
   let blob;
   try {
@@ -1439,7 +1440,7 @@ async function loadQuestionPaperPreview(iframe, paperUrl, sessionCode) {
     // Cloudinary is already trusted above. Electron's main process uses the
     // same controlled downloader as starter-code delivery, which is useful
     // when the renderer's network policy blocks an otherwise valid PDF.
-    if (!isCloudinary || !window.proctrAPI?.downloadExamPaper) throw fetchError;
+    if ((!isCloudinary && !isSupabaseStorage) || !window.proctrAPI?.downloadExamPaper) throw fetchError;
     const downloaded = await window.proctrAPI.downloadExamPaper(parsed.toString());
     if (!downloaded || downloaded.status !== 'success' || !downloaded.contentBase64) {
       throw new Error(downloaded?.message || 'Question paper could not be downloaded.');
@@ -1905,7 +1906,8 @@ async function downloadAuthenticatedResource(resourceUrl, suggestedName) {
     const hostname = parsed.hostname.toLowerCase();
     const isBackend = parsed.origin === new URL(SOCKET_BASE).origin;
     const isCloudinary = parsed.protocol === 'https:' && (hostname === 'res.cloudinary.com' || hostname.endsWith('.cloudinary.com') || hostname.endsWith('.cloudinary.net'));
-    if (!isBackend && !isCloudinary) throw new Error('Untrusted resource origin.');
+    const isSupabaseStorage = parsed.protocol === 'https:' && hostname.endsWith('.supabase.co') && parsed.pathname.startsWith('/storage/v1/object/sign/');
+    if (!isBackend && !isCloudinary && !isSupabaseStorage) throw new Error('Untrusted resource origin.');
     const response = await fetch(parsed.toString());
     if (!response.ok) throw new Error('The file could not be downloaded.');
     const blobUrl = URL.createObjectURL(await response.blob());
