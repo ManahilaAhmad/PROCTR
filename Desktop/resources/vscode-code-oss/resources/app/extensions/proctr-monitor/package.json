@@ -1,0 +1,53 @@
+{
+  "name": "proctr-monitor",
+  "displayName": "PROCTR Monitor",
+  "description": "Keeps the exam editor and terminal inside the exam folder, allows pasting only the student's own code, and reports violations.",
+  "version": "0.3.0",
+  "publisher": "proctr",
+  "engines": {
+    "vscode": ">=1.93.0"
+  },
+  "activationEvents": [
+    "*"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "proctr.monitor.paste",
+        "title": "PROCTR: Paste"
+      },
+      {
+        "command": "proctr.monitor.terminalPaste",
+        "title": "PROCTR: Paste in Terminal"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "ctrl+v",
+        "command": "proctr.monitor.paste",
+        "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "shift+insert",
+        "command": "proctr.monitor.paste",
+        "when": "editorTextFocus && !editorReadonly"
+      },
+      {
+        "key": "ctrl+v",
+        "command": "proctr.monitor.terminalPaste",
+        "when": "terminalFocus"
+      },
+      {
+        "key": "shift+insert",
+        "command": "proctr.monitor.terminalPaste",
+        "when": "terminalFocus"
+      },
+      {
+        "key": "ctrl+shift+v",
+        "command": "proctr.monitor.paste",
+        "when": "editorTextFocus && !editorReadonly"
+      }
+    ]
+  }
+}

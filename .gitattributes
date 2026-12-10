@@ -1,0 +1,6 @@
+# PROCTR Code-OSS exam editor: store every file byte-for-byte (no line-ending
+# conversion), and keep the files over GitHub's 100 MB limit in Git LFS.
+Desktop/resources/vscode-code-oss/** -text
+Desktop/resources/vscode-code-oss/Code*OSS.exe filter=lfs diff=lfs merge=lfs -text
+Desktop/resources/vscode-code-oss/resources/app/node_modules.asar filter=lfs diff=lfs merge=lfs -text
+Desktop/resources/vscode-code-oss/resources/app/node_modules.asar.unpacked/@github/copilot-sdk-win32-x64/prebuilds/win32-x64/runtime.node filter=lfs diff=lfs merge=lfs -text
