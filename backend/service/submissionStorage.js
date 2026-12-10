@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { v2 as cloudinary } from 'cloudinary';
+import { isSupabaseStorageConfigured, getStorageBuckets, uploadStorageObject, toStorageUri, parseStorageUri, readStorageObject, deleteStorageObject } from './supabaseStorage.js';
 
 dotenv.config({ path: fileURLToPath(new URL('../.env', import.meta.url)) });
 
@@ -130,9 +131,13 @@ async function uploadBuffer(buffer, publicId) {
 }
 
 export async function uploadSubmissionAssets({ examId, studentId, teacherId, files, reportHtml }) {
-  assertCloudinaryConfigured();
   const folder = `proctr/submissions/teacher_${identifier(teacherId)}/exam_${identifier(examId)}/student_${identifier(studentId)}/${randomUUID()}`;
-  const manifest = { version: 1, provider: 'cloudinary', folder, files: [], report: null };
+  const useSupabase = isSupabaseStorageConfigured;
+  if (!useSupabase) assertCloudinaryConfigured();
+  const bucket = getStorageBuckets().submissions;
+  const manifest = { version: 1, provider: useSupabase ? 'supabase' : 'cloudinary', folder,
+    submission_path: useSupabase ? toStorageUri(bucket, folder) : `cloudinary://${folder}`,
+    ...(useSupabase ? { bucket } : {}), files: [], report: null };
   const uploadAsset = async (relativePath, buffer) => {
     const asset = {
       relative_path: relativePath,
@@ -140,14 +145,21 @@ export async function uploadSubmissionAssets({ examId, studentId, teacherId, fil
       sha256: createHash('sha256').update(buffer).digest('hex'),
       public_id: null,
       resource_type: 'raw',
-      type: 'authenticated'
+      type: 'authenticated',
+      ...(useSupabase ? { bucket } : {})
     };
     // Cloudinary rejects zero-byte uploads. Their paths and exact size are
     // persisted in the database manifest and recreated on download.
     if (buffer.length) {
       const extension = path.posix.extname(relativePath).replace(/[^A-Za-z0-9._-]/g, '_');
-      const result = await uploadBuffer(buffer, `${folder}/${randomUUID()}${extension}`);
-      asset.public_id = result.public_id;
+      const objectPath = `${folder}/${randomUUID()}${extension}`;
+      if (useSupabase) {
+        await uploadStorageObject({ bucket, objectPath, buffer, contentType: 'application/octet-stream' });
+        asset.object_path = objectPath;
+      } else {
+        const result = await uploadBuffer(buffer, objectPath);
+        asset.public_id = result.public_id;
+      }
     }
     return asset;
   };
@@ -167,6 +179,13 @@ export async function uploadSubmissionAssets({ examId, studentId, teacherId, fil
 }
 
 export async function deleteSubmissionAssets(manifest) {
+  if (manifest?.provider === 'supabase') {
+    const assets = [...(Array.isArray(manifest.files) ? manifest.files : []), manifest.report];
+    for (const asset of assets) {
+      if (asset?.object_path) await deleteStorageObject(toStorageUri(manifest.bucket, asset.object_path)).catch(() => {});
+    }
+    return;
+  }
   if (manifest?.provider !== 'cloudinary') return;
   const assets = [...(Array.isArray(manifest.files) ? manifest.files : []), manifest.report];
   const publicIds = [...new Set(assets.filter(asset => asset?.public_id &&
@@ -196,7 +215,18 @@ export async function readSubmissionAsset(asset) {
       !Number.isSafeInteger(asset.file_size) || asset.file_size < 0) {
     throw storageError('Cloud submission metadata is invalid.', 502);
   }
-  if (asset.file_size === 0 && asset.public_id === null) return Buffer.alloc(0);
+  if (asset.file_size === 0 && asset.public_id === null && !asset.object_path) return Buffer.alloc(0);
+  if (asset.object_path) {
+    const manifestBucket = asset.bucket;
+    if (!manifestBucket) throw storageError('Supabase submission metadata is invalid.', 502);
+    try {
+      const buffer = await readStorageObject(toStorageUri(manifestBucket, asset.object_path));
+      if (buffer.length !== asset.file_size || (asset.sha256 && createHash('sha256').update(buffer).digest('hex') !== asset.sha256)) throw new Error('Integrity check failed.');
+      return buffer;
+    } catch {
+      throw storageError('Unable to retrieve the submitted file from cloud storage. Please retry.', 502);
+    }
+  }
   assertCloudinaryConfigured();
   if (typeof asset.public_id !== 'string' || !asset.public_id) {
     throw storageError('Cloud submission metadata is invalid.', 502);

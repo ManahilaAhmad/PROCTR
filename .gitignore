@@ -14,6 +14,15 @@ venv/
 # VS Code
 .vscode/
 
+# Bundled official VS Code runtime (downloaded build artifact; do not commit)
+Desktop/resources/vscode/
+Desktop/resources/vscode-official-backup/
+Desktop/resources/vscode-code-oss/
+Desktop/resources/vscode.zip
+# Local Code-OSS build output and source checkout (too large; built separately)
+Desktop/VSCode-win32-x64/
+Desktop/proctr-code-oss/
+
 # OS files
 .DS_Store
 Thumbs.db

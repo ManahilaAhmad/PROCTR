@@ -79,7 +79,7 @@ window.addEventListener('online', () => {
   _isOnline = true;
   updateConnectionBadge(true);
   console.log('[OfflineQueue] Network restored — flushing queue');
-  flushQueue(window._API_BASE || 'http://localhost:5000/api');
+  flushQueue(window._API_BASE || 'http://127.0.0.1:5000/api');
 });
 
 window.addEventListener('offline', () => {

@@ -76,7 +76,7 @@ export async function commitSubmissionAttempt(attempt, manifest, ipAddress, macA
         ON CONFLICT (student_id,exam_id) DO UPDATE SET submission_path=EXCLUDED.submission_path,
           ip_address=EXCLUDED.ip_address,mac_address=EXCLUDED.mac_address,submission_manifest=EXCLUDED.submission_manifest,
           submission_attempt_id=EXCLUDED.submission_attempt_id,submitted_at=NOW() RETURNING submission_id`,
-      [attempt.student_id, attempt.exam_id, `cloudinary://${manifest.folder}`, ipAddress, macAddress, JSON.stringify(manifest), attempt.attempt_id]);
+      [attempt.student_id, attempt.exam_id, manifest.submission_path || `cloudinary://${manifest.folder}`, ipAddress, macAddress, JSON.stringify(manifest), attempt.attempt_id]);
       submissionId = saved.rows[0].submission_id;
     }
     const updated = await client.query(`UPDATE submission_attempt SET state=$2, submission_id=$3,

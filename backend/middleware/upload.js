@@ -2,6 +2,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import { isSupabaseStorageConfigured, getStorageBuckets, uploadNewFile, signedStorageUrl, parseStorageUri } from '../service/supabaseStorage.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,7 +33,7 @@ if (hasCloudinaryEnv) {
   } catch (err) {
     console.warn('[Upload] ⚠️ Cloudinary module not loaded — falling back to local disk storage.');
   }
-} else {
+} else if (!isSupabaseStorageConfigured) {
   console.warn('[Upload] ⚠️ Cloudinary env vars missing — falling back to local disk storage.');
 }
 
@@ -45,7 +46,13 @@ let examPaperStorage;
 let imageStorage;
 let examAssetStorage;
 
-if (useCloudinary && CloudinaryStorage && cloudinary) {
+if (isSupabaseStorageConfigured) {
+  // Buffer uploads so the controller can place each file in its private bucket.
+  examPaperStorage = multer.memoryStorage();
+  imageStorage = multer.memoryStorage();
+  examAssetStorage = multer.memoryStorage();
+  console.log('[Upload] Supabase Storage active for new uploads');
+} else if (useCloudinary && CloudinaryStorage && cloudinary) {
   examPaperStorage = new CloudinaryStorage({
     cloudinary,
     params: async (req, file) => {
@@ -175,10 +182,26 @@ export const upload = uploadExamPaper;
 export const uploadImage = uploadProfilePicture;
 
 // ─── HELPER TO GET ACCESSIBLE URL ─────────────────────────────────
-export const getFileUrl = (req, fileOrPath) => {
+export async function storeUploadedFile(req, file, kind, metadata = {}) {
+  if (isSupabaseStorageConfigured && file?.buffer) {
+    const buckets = getStorageBuckets();
+    const examId = String(metadata.examId || req.body?.exam_id || 'unassigned').replace(/[^A-Za-z0-9_-]/g, '_');
+    const prefix = kind === 'profile'
+      ? `users/${String(metadata.userId || 'unknown').replace(/[^A-Za-z0-9_-]/g, '_')}`
+      : kind === 'submission'
+        ? 'submissions'
+        : `exams/${examId}/${kind}`;
+    const bucket = kind === 'profile' ? buckets.profiles : kind === 'submission' ? buckets.submissions : buckets.exam;
+    return uploadNewFile(file, { bucket, prefix });
+  }
+  return getFileUrl(req, file);
+}
+
+export async function getFileUrl(req, fileOrPath) {
   if (!fileOrPath) return null;
 
   if (typeof fileOrPath === 'string') {
+    if (parseStorageUri(fileOrPath)) return signedStorageUrl(fileOrPath);
     if (fileOrPath.startsWith('http://') || fileOrPath.startsWith('https://')) {
       return fileOrPath;
     }
@@ -192,6 +215,7 @@ export const getFileUrl = (req, fileOrPath) => {
   }
   if (fileOrPath.secure_url) return fileOrPath.secure_url;
   if (fileOrPath.url) return fileOrPath.url;
+  if (fileOrPath.buffer && isSupabaseStorageConfigured) return storeUploadedFile(req, fileOrPath, 'exam-asset');
 
   const host = req ? `${req.protocol}://${req.get('host')}` : 'http://localhost:5000';
   const filename = fileOrPath.filename || path.basename(fileOrPath.path);

@@ -1,17 +1,17 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- Local demos use localhost; lab clients use a private LAN backend address. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' http: https: ws: wss:; frame-src 'self' about: blob: data: http: https:; form-action 'none'" />
-  <title>PROCTR — Secure Exam Desktop Client</title>
+  <title>PROCTR â€” Secure Exam Desktop Client</title>
   <link rel="stylesheet" href="styles/main.css" />
   <link rel="stylesheet" href="styles/dashboard-theme.css" />
 </head>
 <body>
 
-  <!-- ─── LOGIN VIEW ─────────────────────────────────── -->
+  <!-- â”€â”€â”€ LOGIN VIEW â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
   <div id="view-login" class="view active">
     <div class="login-bg">
       <span class="login-float-ball login-float-ball-one" aria-hidden="true"></span>
@@ -60,7 +60,7 @@
           <div class="field-group">
             <label>Password</label>
             <svg class="login-field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-            <input type="password" id="login-password" placeholder="••••••••" required />
+            <input type="password" id="login-password" placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢" required />
           </div>
           <button type="button" class="login-forgot" id="forgot-password-btn">Forgot password?</button>
           <button type="submit" class="btn-primary" id="login-btn">
@@ -78,7 +78,7 @@
 
   <div id="forgot-password-modal" class="desktop-modal" hidden role="dialog" aria-modal="true" aria-labelledby="forgot-password-title">
     <div class="desktop-modal-card">
-      <button type="button" id="forgot-password-close" class="desktop-modal-close" aria-label="Close">×</button>
+      <button type="button" id="forgot-password-close" class="desktop-modal-close" aria-label="Close">Ã—</button>
       <h2 id="forgot-password-title">Reset your password</h2>
       <p>Enter your university email or student registration number. If an active account matches, we will email a reset link.</p>
       <form id="forgot-password-form">
@@ -90,7 +90,7 @@
     </div>
   </div>
 
-  <!-- ─── STUDENT DASHBOARD VIEW ────────────────────── -->
+  <!-- â”€â”€â”€ STUDENT DASHBOARD VIEW â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
   <div id="view-student" class="view">
     <div class="app-shell">
       <!-- Sidebar -->
@@ -136,7 +136,7 @@
       <!-- Main Content -->
       <main class="main-content">
 
-        <!-- ── DASHBOARD SECTION ── -->
+        <!-- â”€â”€ DASHBOARD SECTION â”€â”€ -->
         <section id="section-s-dashboard" class="content-section active">
           <div class="page-header">
             <div>
@@ -175,8 +175,8 @@
             <div class="exam-banner-left">
               <div class="exam-banner-icon"></div>
               <div>
-                <div class="exam-banner-course" id="active-exam-course">CS601 — Data Structures &amp; Algorithms</div>
-                <div class="exam-banner-meta" id="active-exam-meta">Exam Workspace Created &nbsp;•&nbsp; Room: CS-Lab-2</div>
+                <div class="exam-banner-course" id="active-exam-course">CS601 â€” Data Structures &amp; Algorithms</div>
+                <div class="exam-banner-meta" id="active-exam-meta">Exam Workspace Created &nbsp;â€¢&nbsp; Room: CS-Lab-2</div>
               </div>
             </div>
             <div class="exam-banner-right" style="display:flex; align-items:center; gap:12px;">
@@ -248,7 +248,7 @@
                 Secure Student Exam Environment
                 <span class="live-badge" style="font-size:10px;"><span class="blip-dot"></span> EXAM IN PROGRESS</span>
               </h2>
-              <p class="subtitle" id="student-room-course-title">CS604 — Database Systems Lab Exam</p>
+              <p class="subtitle" id="student-room-course-title">CS604 â€” Database Systems Lab Exam</p>
             </div>
             <div class="exam-time-pill" style="padding:8px 16px;">
               <span class="blip-dot"></span>
@@ -256,7 +256,7 @@
             </div>
           </div>
 
-          <!-- 5-Minute Warning Banner (hidden by default, shown when ≤5 mins remain) -->
+          <!-- 5-Minute Warning Banner (hidden by default, shown when â‰¤5 mins remain) -->
           <div id="five-min-warning" style="display:none; background:linear-gradient(135deg,#fef9c3,#fef3c7); border:2px solid #f59e0b; border-radius:12px; padding:14px 20px; margin-bottom:18px; display:none; align-items:center; gap:14px; animation: pulse-warning 1.5s ease-in-out infinite;">
             <div>
               <div style="font-size:14px; font-weight:800; color:#92400e;">Only 5 Minutes Remaining!</div>
@@ -281,6 +281,9 @@
                 <button class="btn-secondary" id="btn-room-open-ws" style="padding:8px 16px; font-size:12px;">
                   Open Exam Workspace Folder
                 </button>
+                <button class="btn-primary" id="btn-room-open-vscode" style="padding:8px 16px; font-size:12px; width:auto;">
+                  Open PROCTR VS Code
+                </button>
                 <button class="btn-primary" id="btn-submit-exam" style="padding:8px 16px; font-size:12px; width:auto; background:var(--teal);">
                   Submit Solution
                 </button>
@@ -289,6 +292,7 @@
                 </button>
               </div>
             </div>
+            <div id="vscode-launch-status" style="margin-top:10px; font-size:12px; display:none; font-weight:700;"></div>
             <div id="submit-status" style="margin-top:10px; font-size:12px; color:var(--teal); display:none; font-weight:700;"></div>
           </div>
 
@@ -315,7 +319,7 @@
           </div>
         </section>
 
-        <!-- ── PROFILE SECTION ── -->
+        <!-- â”€â”€ PROFILE SECTION â”€â”€ -->
         <section id="section-s-profile" class="content-section">
           <div class="page-header">
             <div>
@@ -408,7 +412,7 @@
 
         </section>
 
-        <!-- ── SUBMITTED WORK (viewer, not a submit action) ── -->
+        <!-- â”€â”€ SUBMITTED WORK (viewer, not a submit action) â”€â”€ -->
         <section id="section-s-submission" class="content-section">
           <div class="page-header">
             <div>
@@ -417,7 +421,7 @@
             </div>
           </div>
           <div id="student-submitted-work-root">
-            <div class="empty-state">Loading your submitted work…</div>
+            <div class="empty-state">Loading your submitted workâ€¦</div>
           </div>
         </section>
 
@@ -425,7 +429,7 @@
     </div>
   </div>
 
-  <!-- ─── TEACHER DASHBOARD VIEW ─────────────────────── -->
+  <!-- â”€â”€â”€ TEACHER DASHBOARD VIEW â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
   <div id="view-teacher" class="view">
     <div class="app-shell">
       <!-- Sidebar -->
@@ -526,7 +530,7 @@
               <p class="subtitle" id="live-room-course-title">No active exam session</p>
             </div>
             <div style="display:flex; align-items:center; gap:10px;">
-              <div style="font-size:11px; font-weight:800; color:var(--grey-500);">TIME LEFT <strong id="teacher-timer" style="font-size:16px; color:var(--navy);">—</strong></div>
+              <div style="font-size:11px; font-weight:800; color:var(--grey-500);">TIME LEFT <strong id="teacher-timer" style="font-size:16px; color:var(--navy);">â€”</strong></div>
               <button class="btn-secondary" id="btn-clear-student-filter" style="display:none; padding:5px 12px; font-size:11px;">
                 Show All Candidates
               </button>
@@ -578,7 +582,7 @@
             <div style="font-size:13px; font-weight:800; color:var(--navy);">
               Filtered Inspection: <span id="filter-student-name" style="color:var(--teal);">--</span>
             </div>
-            <button type="button" id="clear-student-filter-inline" style="font-size:11px; color:var(--grey-600); cursor:pointer; font-weight:700; border:0; background:none;">✕ Clear Filter</button>
+            <button type="button" id="clear-student-filter-inline" style="font-size:11px; color:var(--grey-600); cursor:pointer; font-weight:700; border:0; background:none;">âœ• Clear Filter</button>
           </div>
 
           <div class="feed-list" id="teacher-feed">
@@ -608,18 +612,18 @@
           <div class="page-header">
             <div>
               <h2>Student Submissions</h2>
-              <p class="subtitle">One folder per lab you teach — click in to see student roll-number folders</p>
+              <p class="subtitle">One folder per lab you teach â€” click in to see student roll-number folders</p>
             </div>
           </div>
           <div id="teacher-submissions-root">
-            <div class="empty-state">Loading your submission folders…</div>
+            <div class="empty-state">Loading your submission foldersâ€¦</div>
           </div>
         </section>
       </main>
     </div>
   </div>
 
-  <!-- ─── FILE PREVIEW MODAL ─────────────────────────── -->
+  <!-- â”€â”€â”€ FILE PREVIEW MODAL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
   <div class="modal-overlay" id="submission-viewer-modal" style="display:none;">
     <div class="modal-card" style="width:min(1100px, 92vw); max-height:90vh; padding:0; overflow:hidden;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding:16px 18px; border-bottom:1px solid rgba(148,163,184,0.25); background:#f8fafc;">
@@ -628,12 +632,12 @@
       </div>
       <div style="padding:16px; background:#eef2ff;">
         <iframe id="submission-viewer-iframe" sandbox referrerpolicy="no-referrer" style="width:100%; height:75vh; border:1px solid #dbe3f0; border-radius:12px; background:#fff; display:none;"></iframe>
-        <div id="submission-viewer-message" class="empty-state" style="display:none; min-height:200px; border:1px solid #dbe3f0; background:#fff; border-radius:12px;">Loading preview…</div>
+        <div id="submission-viewer-message" class="empty-state" style="display:none; min-height:200px; border:1px solid #dbe3f0; background:#fff; border-radius:12px;">Loading previewâ€¦</div>
       </div>
     </div>
   </div>
 
-  <!-- ─── CLOSE WARNING MODAL ────────────────────────── -->
+  <!-- â”€â”€â”€ CLOSE WARNING MODAL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
   <div class="modal-overlay" id="warning-modal">
     <div class="modal-card danger">
       <div class="modal-icon"></div>
