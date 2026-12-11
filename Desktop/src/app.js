@@ -6,7 +6,7 @@
 // Electron supplies a LAN backend address when PROCTR_API_BASE is set by the
 // network launcher.  Normal `npm start` remains deliberately local for
 // development, demonstrations, and single-laptop testing.
-const API_BASE = window.proctrAPI?.apiBase || 'http://localhost:5000/api';
+const API_BASE = window.proctrAPI?.apiBase || 'http://127.0.0.1:5000/api';
 const SOCKET_BASE = API_BASE.replace(/\/api\/?$/, ''); // http://localhost:5000
 
 // Attach the signed login session to every backend request while leaving
@@ -1265,6 +1265,75 @@ async function startDesktopSessionInDB(studentId) {
 }
 
 // ─── JOIN EXAM & WORKSPACE FOLDER INITIALIZATION ──────────────────
+
+async function triggerOpenProctrVSCode() {
+  const btnRoomOpenVSCode = document.getElementById('btn-room-open-vscode');
+  const vsCodeStatusEl = document.getElementById('vscode-launch-status');
+  const wsDisplay = document.getElementById('student-room-ws-path')?.textContent?.trim();
+  const currentWs = activeWorkspacePath || (wsDisplay && wsDisplay !== 'C:\\PROCTR_Exams\\CS604_LAB' ? wsDisplay : null);
+
+  if (vsCodeStatusEl) {
+    vsCodeStatusEl.style.display = 'block';
+    vsCodeStatusEl.style.color = 'var(--teal)';
+    vsCodeStatusEl.textContent = 'Launching PROCTR VS Code exam editor...';
+  }
+
+  if (!currentWs) {
+    const msg = 'Join the exam first so PROCTR can open the assigned workspace.';
+    if (vsCodeStatusEl) {
+      vsCodeStatusEl.style.color = '#dc2626';
+      vsCodeStatusEl.textContent = msg;
+    }
+    if (joinExamError) {
+      joinExamError.textContent = msg;
+      joinExamError.style.display = 'block';
+    }
+    return;
+  }
+
+  if (!window.proctrAPI?.launchProctrVSCode) {
+    const msg = 'The bundled PROCTR VS Code launcher is not available.';
+    if (vsCodeStatusEl) {
+      vsCodeStatusEl.style.color = '#dc2626';
+      vsCodeStatusEl.textContent = msg;
+    }
+    if (joinExamError) {
+      joinExamError.textContent = msg;
+      joinExamError.style.display = 'block';
+    }
+    return;
+  }
+
+  if (btnRoomOpenVSCode) btnRoomOpenVSCode.disabled = true;
+  try {
+    const sessionCode = window.activeSessionCode || document.getElementById('student-room-code-tag')?.textContent?.trim() || 'session';
+    const editor = await window.proctrAPI.launchProctrVSCode({
+      workspacePath: currentWs,
+      sessionCode: sessionCode
+    });
+    if (editor.status !== 'success') {
+      throw new Error(editor.message || 'PROCTR VS Code could not be opened.');
+    }
+    if (vsCodeStatusEl) {
+      vsCodeStatusEl.style.color = '#16a34a';
+      vsCodeStatusEl.textContent = 'PROCTR VS Code opened successfully.';
+      setTimeout(() => { if (vsCodeStatusEl) vsCodeStatusEl.style.display = 'none'; }, 4000);
+    }
+  } catch (error) {
+    console.error('[PROCTR] VS Code launch failed:', error);
+    if (vsCodeStatusEl) {
+      vsCodeStatusEl.style.color = '#dc2626';
+      vsCodeStatusEl.textContent = error.message || 'PROCTR VS Code could not be opened.';
+    }
+    if (joinExamError) {
+      joinExamError.textContent = error.message || 'PROCTR VS Code could not be opened.';
+      joinExamError.style.display = 'block';
+    }
+  } finally {
+    if (btnRoomOpenVSCode) btnRoomOpenVSCode.disabled = false;
+  }
+}
+
 const joinExamForm  = document.getElementById('join-exam-form');
 const joinExamCard  = document.getElementById('join-exam-card');
 const joinExamError = document.getElementById('join-exam-error');
@@ -1363,6 +1432,11 @@ if (joinExamForm) {
                 await window.proctrAPI.openWorkspaceFolder(activeWorkspacePath);
               }
             };
+          }
+
+          const btnRoomOpenVSCode = document.getElementById('btn-room-open-vscode');
+          if (btnRoomOpenVSCode) {
+            btnRoomOpenVSCode.onclick = triggerOpenProctrVSCode;
           }
 
           // Start Polling Invigilator Signals (Paper Reveal & Timer Start)
@@ -2305,20 +2379,22 @@ if (addWlBtn) {
 }
 
 // ─── SENSOR EVENT HANDLER (IPC from Python background engine) ──────
-function addViolationCard(v, feedId, counterId) {
+function addViolationCard(v, feedId, counterId, persist = true, increment = true) {
   const feed = document.getElementById(feedId);
   if (!feed) return;
 
   const empty = feed.querySelector('.empty-state');
   if (empty) empty.remove();
 
-  violationCount++;
-  const counter = document.getElementById(counterId);
-  if (counter) counter.textContent = `${violationCount} Alert(s)`;
-  const statViol = document.getElementById('stat-violations');
-  if (statViol) statViol.textContent = violationCount;
-  const totalViol = document.getElementById('stat-total-violations');
-  if (totalViol) totalViol.textContent = violationCount;
+  if (increment) {
+    violationCount++;
+    const counter = document.getElementById(counterId);
+    if (counter) counter.textContent = `${violationCount} Alert(s)`;
+    const statViol = document.getElementById('stat-violations');
+    if (statViol) statViol.textContent = violationCount;
+    const totalViol = document.getElementById('stat-total-violations');
+    if (totalViol) totalViol.textContent = violationCount;
+  }
 
   const timeStr = v.timestamp ? new Date(v.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString();
   const card = document.createElement('div');
@@ -2341,7 +2417,7 @@ function addViolationCard(v, feedId, counterId) {
   feed.prepend(card);
 
   // Stream violation to backend database
-  logViolationToDB(v);
+  if (persist) logViolationToDB(v);
 }
 
 async function logViolationToDB(v) {
@@ -2379,6 +2455,13 @@ if (window.proctrAPI) {
     if (payload.type === 'SENSOR_SYSTEM_START') {
       const ws = document.getElementById('stat-workspace');
       if (ws && payload.workspace_dir) ws.textContent = payload.workspace_dir;
+    }
+    if (payload.type === 'VIOLATION_ALERT') {
+      // Render the sensor event immediately and persist it through the
+      // offline-first backend queue.
+      addViolationCard(payload, 'room-alerts-feed', 'room-alerts-count', false);
+      addViolationCard(payload, 'teacher-feed', 'teacher-alert-count', false, false);
+      logViolationToDB(payload);
     }
   });
 
@@ -2420,3 +2503,9 @@ document.addEventListener('keydown', (e) => {
 // ─── AUTO-RESTORE SESSION ON PAGE LOAD / RELOAD ──────────────────
 // This must run AFTER all functions are defined.
 restoreSession();
+
+
+const globalBtnRoomVSCode = document.getElementById('btn-room-open-vscode');
+if (globalBtnRoomVSCode) {
+  globalBtnRoomVSCode.addEventListener('click', triggerOpenProctrVSCode);
+}

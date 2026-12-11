@@ -11,16 +11,102 @@ async function getCoordinatorDepartmentId(req) {
     return result.rows[0]?.department_id || 0;
 }
 
+async function ensureDefaultInvigilatorAssignments() {
+    await pool.query(`
+        INSERT INTO invigilator_assignment (schedule_id, teacher_id, assignment_status)
+        SELECT es.schedule_id, e.teacher_id, 'Confirmed'
+        FROM exam_schedule es
+        JOIN exam e ON e.exam_id=es.exam_id
+        JOIN course_offering co ON co.course_offering_id=e.course_offering_id
+        WHERE co.offering_type='Lab'
+          AND es.status <> 'Cancelled'
+          AND e.teacher_id IS NOT NULL
+          AND NOT EXISTS (
+              SELECT 1
+              FROM invigilator_assignment ia
+              WHERE ia.schedule_id=es.schedule_id
+          )
+    `);
+}
+
+async function ensureIndependentTimetableLinks() {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const pending = await client.query(`
+            SELECT cet.timetable_id,cet.course_offering_id,cet.exam_type,cet.lab_id,
+                   cet.coordinator_id,cet.exam_date,cet.start_time,cet.end_time,
+                   co.teacher_id
+            FROM coordinator_exam_timetable cet
+            JOIN course_offering co ON co.course_offering_id=cet.course_offering_id
+            WHERE cet.status='Published' AND cet.linked_schedule_id IS NULL
+        `);
+
+        for (const timetable of pending.rows) {
+            let exam = await client.query(`
+                SELECT exam_id, teacher_id
+                FROM exam
+                WHERE course_offering_id=$1 AND exam_type=$2
+                ORDER BY exam_id DESC
+                LIMIT 1
+            `, [timetable.course_offering_id, timetable.exam_type]);
+
+            if (!exam.rowCount) {
+                exam = await client.query(`
+                    INSERT INTO exam
+                        (course_offering_id,teacher_id,exam_type,total_marks,duration,status,proposed_date,is_timetable_placeholder)
+                    VALUES ($1,$2,$3,100,120,'Draft',$4,TRUE)
+                    RETURNING exam_id, teacher_id
+                `, [timetable.course_offering_id, timetable.teacher_id, timetable.exam_type, timetable.exam_date]);
+            }
+
+            const examId = exam.rows[0].exam_id;
+            const schedule = await client.query(`
+                INSERT INTO exam_schedule
+                    (exam_id,lab_id,coordinator_id,exam_date,start_time,end_time,status)
+                VALUES ($1,$2,$3,$4,$5,$6,'Published')
+                ON CONFLICT (exam_id) DO UPDATE SET
+                    lab_id=EXCLUDED.lab_id,coordinator_id=EXCLUDED.coordinator_id,
+                    exam_date=EXCLUDED.exam_date,start_time=EXCLUDED.start_time,
+                    end_time=EXCLUDED.end_time,status='Published',updated_at=NOW()
+                RETURNING schedule_id
+            `, [examId, timetable.lab_id, timetable.coordinator_id, timetable.exam_date, timetable.start_time, timetable.end_time]);
+            const scheduleId = schedule.rows[0].schedule_id;
+
+            await client.query(`
+                UPDATE coordinator_exam_timetable
+                SET linked_exam_id=$1,linked_schedule_id=$2,updated_at=NOW()
+                WHERE timetable_id=$3
+            `, [examId, scheduleId, timetable.timetable_id]);
+
+            await client.query(`
+                INSERT INTO invigilator_assignment (schedule_id,teacher_id,assignment_status)
+                SELECT $1,$2,'Confirmed'
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM invigilator_assignment WHERE schedule_id=$1
+                )
+            `, [scheduleId, exam.rows[0].teacher_id]);
+        }
+        await client.query('COMMIT');
+    } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw error;
+    } finally {
+        client.release();
+    }
+}
+
 async function linkApprovedExamToTimetable(client, timetable) {
     const examResult = await client.query(`
-        SELECT exam_id
+        SELECT exam_id, teacher_id
         FROM exam
-        WHERE course_offering_id=$1 AND exam_type=$2 AND status='Approved'
+        WHERE course_offering_id=$1 AND exam_type=$2
+        ORDER BY exam_id DESC
         LIMIT 1
     `, [timetable.course_offering_id, timetable.exam_type]);
     if (!examResult.rowCount) return null;
 
-    const examId = examResult.rows[0].exam_id;
+    const { exam_id: examId, teacher_id: courseTeacherId } = examResult.rows[0];
     const existingSchedule = await client.query(
         'SELECT schedule_id FROM exam_schedule WHERE exam_id=$1',
         [examId]
@@ -45,6 +131,20 @@ async function linkApprovedExamToTimetable(client, timetable) {
         SET linked_exam_id=$1, linked_schedule_id=$2, updated_at=NOW()
         WHERE timetable_id=$3
     `, [examId, scheduleId, timetable.timetable_id]);
+
+    // The lab course teacher is the default invigilator. Create the
+    // assignment only when this schedule does not have one yet, so an
+    // existing teacher swap is never overwritten when a timetable is
+    // updated or linked again.
+    await client.query(`
+        INSERT INTO invigilator_assignment (schedule_id, teacher_id, assignment_status)
+        SELECT $1, $2, 'Confirmed'
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM invigilator_assignment
+            WHERE schedule_id=$1
+        )
+    `, [scheduleId, courseTeacherId]);
     return scheduleId;
 }
 
@@ -235,6 +335,10 @@ export const getSchedule = async (req, res) => {
 
     try {
         await ensureCoordinatorTimetableSchema();
+        // Repair schedules published before automatic default assignment was added.
+        // Existing assignments, including approved swaps, are never replaced.
+        await ensureIndependentTimetableLinks();
+        await ensureDefaultInvigilatorAssignments();
         const departmentId = await getCoordinatorDepartmentId(req);
         const [planned, legacy] = await Promise.all([
             pool.query(`
@@ -424,6 +528,24 @@ export const createIndependentTimetable = async (req, res) => {
         if (sectionConflict.rowCount) {
             await client.query('ROLLBACK');
             return res.status(409).json({ status: 'error', message: `This section already has an exam during that time (${offering.rows[0].section_name}).` });
+        }
+
+        // Scheduling is independent of paper approval. Create a draft exam
+        // record when the teacher has not created one for this exam type yet;
+        // the paper can be uploaded and approved later against this record.
+        const existingExam = await client.query(`
+            SELECT exam_id
+            FROM exam
+            WHERE course_offering_id=$1 AND exam_type=$2
+            ORDER BY exam_id DESC
+            LIMIT 1
+        `, [course_offering_id, exam_type]);
+        if (!existingExam.rowCount) {
+            await client.query(`
+                INSERT INTO exam
+                    (course_offering_id,teacher_id,exam_type,total_marks,duration,status,proposed_date,is_timetable_placeholder)
+                VALUES ($1,$2,$3,100,120,'Draft',$4,TRUE)
+            `, [course_offering_id, offering.rows[0].teacher_id, exam_type, exam_date]);
         }
 
         const inserted = await client.query(`

@@ -14,6 +14,20 @@ venv/
 # VS Code
 .vscode/
 
+# Bundled official VS Code runtime (downloaded build artifact; do not commit)
+Desktop/resources/vscode/
+Desktop/resources/vscode-official-backup/
+Desktop/resources/vscode.zip
+# The PROCTR Code-OSS exam editor IS committed (large files via Git LFS, see
+# .gitattributes), except for files it does not need at runtime:
+Desktop/resources/vscode-code-oss/Code.exe
+Desktop/resources/vscode-code-oss/**/*.bak
+Desktop/resources/vscode-code-oss/**/*.js.map
+Desktop/resources/vscode-code-oss/debug.log
+# Local Code-OSS build output and source checkout (too large; built separately)
+Desktop/VSCode-win32-x64/
+Desktop/proctr-code-oss/
+
 # OS files
 .DS_Store
 Thumbs.db

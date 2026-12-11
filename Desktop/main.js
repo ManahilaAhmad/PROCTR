@@ -4,11 +4,12 @@ const fs = require('fs');
 const os = require('os');
 const { SubmissionQueue } = require('./submissionQueue');
 const { requestJson } = require('./apiClient');
-const API_BASE = (process.env.PROCTR_API_BASE || 'http://localhost:5000/api').replace(/\/$/, '');
+const API_BASE = (process.env.PROCTR_API_BASE || 'http://127.0.0.1:5000/api').replace(/\/$/, '');
 const http = require('http');
 const https = require('https');
 const AdmZip = require('adm-zip');
 const { spawn } = require('child_process');
+const { launchProctrVSCode } = require('./vscodeLauncher');
 
 // Suppress harmless Chromium GPU cache warnings on Windows
 app.commandLine.appendSwitch('disable-gpu-shader-disk-cache');
@@ -117,27 +118,41 @@ function createWindow() {
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
-  // An active exam must be ended through the exam workflow before the window
-  // can close. Keep this check in the main process so it also covers Alt+F4.
+  // During an active exam the student must confirm before the window closes.
+  // Keep this check in the main process so it also covers Alt+F4.
   examWindow.on('close', (e) => {
     if (examWindow.__allowClose) return;
-    if (activeSubmissions.has(examWindow.webContents.id)) {
+    if (activeSubmissions.has(examWindow.webContents.id) && !examWindow.__confirmedLeaveExam) {
       e.preventDefault();
-      if (!examWindow.__activeExamCloseNotice) {
-        examWindow.__activeExamCloseNotice = true;
-        void dialog.showMessageBox(examWindow, {
-          type: 'warning',
-          title: 'Exam in progress',
-          message: 'PROCTR cannot close while your exam session is active.',
-          detail: 'Wait for the invigilator to end the session, then submit your work and leave the exam environment.'
-        }).finally(() => { examWindow.__activeExamCloseNotice = false; });
-      }
+      if (examWindow.__closePromptOpen) return;
+      examWindow.__closePromptOpen = true;
+      void dialog.showMessageBox(examWindow, {
+        type: 'warning',
+        title: 'Leave the exam?',
+        buttons: ['Stay in exam', 'Close PROCTR'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        message: 'Your exam is still in progress. Are you sure you want to close PROCTR?',
+        detail: 'If you close now, your exam ends on this PC. Your exam files as they are right now will be submitted, and any changes you have not saved will be lost. You may not be able to continue the exam. Tell your invigilator before leaving.'
+      }).then(({ response }) => {
+        if (response !== 1 || examWindow.isDestroyed()) return;
+        examWindow.__confirmedLeaveExam = true;
+        examWindow.close();
+      }).finally(() => { examWindow.__closePromptOpen = false; });
       return;
     }
     if (quitting) return;
     e.preventDefault();
     try { backupActiveSubmission(examWindow.webContents.id); }
-    catch (error) { dialog.showErrorBox('Submission was not saved', error.message); return; }
+    catch (error) {
+      examWindow.__confirmedLeaveExam = false;
+      dialog.showErrorBox('Submission was not saved', error.message);
+      return;
+    }
+    // The work is now queued for upload; drop the active exam so it is not
+    // queued a second time when the app quits.
+    activeSubmissions.delete(examWindow.webContents.id);
     stopSensors();
     if (submissionQueue.hasPending()) {
       examWindow.hide();
@@ -504,6 +519,65 @@ ipcMain.handle('start-exam-workspace', async (event, { examId, studentId, submis
   } catch (err) {
     console.error('Error creating course exam workspace:', err);
     return { status: 'error', message: err.message };
+  }
+});
+
+// Forward violations reported by the exam editor (terminal guard and PROCTR
+// monitor extension) to the student's window, which logs them for the
+// invigilator like any other sensor violation.
+const ideEventWatchers = new Map();
+function watchIdeEvents(eventsFile, targetWebContents) {
+  const previous = ideEventWatchers.get(targetWebContents.id);
+  if (previous) clearInterval(previous);
+  let offset = 0;
+  let partial = '';
+  const timer = setInterval(() => {
+    if (targetWebContents.isDestroyed()) { clearInterval(timer); ideEventWatchers.delete(targetWebContents.id); return; }
+    let size;
+    try { size = fs.statSync(eventsFile).size; } catch { return; }
+    if (size < offset) offset = 0;
+    if (size === offset) return;
+    const buffer = Buffer.alloc(size - offset);
+    const fd = fs.openSync(eventsFile, 'r');
+    try { fs.readSync(fd, buffer, 0, buffer.length, offset); } finally { fs.closeSync(fd); }
+    offset = size;
+    const lines = (partial + buffer.toString('utf8').replace(/^﻿/, '')).split(/\r?\n/);
+    partial = lines.pop();
+    for (const line of lines) {
+      let event;
+      try { event = JSON.parse(line.replace(/^﻿/, '')); } catch { continue; }
+      if (!event || event.violation !== true) continue;
+      const where = event.source === 'task' ? 'Task' : event.source === 'editor' ? 'Editor' : 'Terminal';
+      const isPaste = event.eventType === 'paste_blocked';
+      targetWebContents.send('sensor-event', {
+        type: 'VIOLATION_ALERT',
+        code: isPaste ? 'H4a' : 'H4b',
+        title: isPaste ? `Paste from outside the exam editor blocked (${where.toLowerCase()})` : `${where} access outside exam folder blocked`,
+        description: `Blocked: ${event.reason || 'tried to reach files outside the exam folder'}.`,
+        detected_value: isPaste ? `${event.chars || 0} characters: ${event.command || ''}` : (event.command || event.filePath || ''),
+        severity: 'HIGH',
+        event_key: `ide:${event.eventType}:${event.timestamp}`,
+      });
+    }
+  }, 1000);
+  ideEventWatchers.set(targetWebContents.id, timer);
+}
+
+// Launch PROCTR's own bundled VS Code with the active exam workspace.
+// This never falls back to a VS Code installation found on the student's PC.
+ipcMain.handle('launch-proctr-vscode', async (event, { workspacePath, sessionCode }) => {
+  try {
+    const safeWorkspacePath = requireExamWorkspace(workspacePath);
+    const safeSession = String(sessionCode || 'session').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const vscodeRoot = path.join(app.getPath('userData'), 'proctr-vscode');
+    const userDataPath = path.join(vscodeRoot, 'user-data', `${safeSession}-${Date.now()}`);
+    const extensionsPath = path.join(vscodeRoot, 'extensions');
+    const { eventsFile, ...result } = launchProctrVSCode({ workspacePath: safeWorkspacePath, userDataPath, extensionsPath });
+    watchIdeEvents(eventsFile, event.sender);
+    return { status: 'success', ...result };
+  } catch (error) {
+    console.error('[PROCTR] Unable to launch bundled VS Code:', error);
+    return { status: 'error', message: error.message };
   }
 });
 

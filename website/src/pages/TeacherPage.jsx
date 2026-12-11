@@ -533,7 +533,15 @@ export default function TeacherPage({ activePage, setPage, user }) {
                   <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                     <div style={{ textAlign: "center" }}><div style={{ fontSize: 10, color: C.grey400, marginBottom: 3, fontWeight: 700, textTransform: "uppercase" }}>Replacement</div>{statusBadge(req.replacement_status)}</div>
                     <div style={{ textAlign: "center" }}><div style={{ fontSize: 10, color: C.grey400, marginBottom: 3, fontWeight: 700, textTransform: "uppercase" }}>DEC</div>{statusBadge(req.dec_status)}</div>
-                    <Btn variant="ghost" size="sm" onClick={() => setViewSwap(req)}>Details</Btn>
+                    <Btn variant="ghost" size="sm" onClick={() => setViewSwap({
+                      ...req,
+                      exam: `${req.course_code || ""} ${req.exam_type || ""}`.trim(),
+                      date: req.exam_date ? new Date(req.exam_date).toLocaleDateString() : "TBD",
+                      replacement: req.replacement_name || "Teacher",
+                      submittedOn: req.requested_at ? new Date(req.requested_at).toLocaleString() : "TBD",
+                      replacementStatus: req.replacement_status || "Pending",
+                      decStatus: req.dec_status || "Pending",
+                    })}>Details</Btn>
                   </div>
                 </div>
               ))}
@@ -594,7 +602,11 @@ export default function TeacherPage({ activePage, setPage, user }) {
                 )}
                 {e.exam_status === "PendingHOD" && <span style={{ fontSize: 12, color: C.grey400, padding: "7px 0" }}>Awaiting review</span>}
                 {e.exam_status === "Rejected" && (
-                  <Btn variant="primary" size="sm" onClick={() => submitToHOD(e.exam_id)}>Resubmit to HOD</Btn>
+                  <Btn variant="primary" size="sm" onClick={() => {
+                    setSelectedExamForUpload(String(e.exam_id));
+                    setSelectedFile(null);
+                    setActiveTab("upload");
+                  }}>Upload Revised Paper</Btn>
                 )}
               </div>,
             ])} />
@@ -607,14 +619,14 @@ export default function TeacherPage({ activePage, setPage, user }) {
           <Card>
             <h3 style={{ margin: "0 0 20px", fontWeight: 800, color: C.navy, fontSize: 15 }}>Upload Exam Paper</h3>
             <Select label="Select Exam" value={selectedExamForUpload} onChange={e => setSelectedExamForUpload(e.target.value)}>
-              {exams.filter(e => !e.exam_paper_url).length === 0 ? (
+              {exams.filter(e => !e.exam_paper_url || e.exam_status === "Rejected").length === 0 ? (
                 <option value="">✓ All exam papers uploaded</option>
               ) : (
                 <>
                   <option value="">Choose exam…</option>
-                  {exams.filter(e => !e.exam_paper_url).map(e => (
+                  {exams.filter(e => !e.exam_paper_url || e.exam_status === "Rejected").map(e => (
                     <option key={e.exam_id} value={e.exam_id}>
-                      {e.course_code} {e.exam_type} – {e.section_name}
+                      {e.course_code} {e.exam_type} – {e.section_name}{e.exam_status === "Rejected" ? " (Revised paper required)" : ""}
                     </option>
                   ))}
                 </>

@@ -45,20 +45,41 @@ export const listTeachers = async (req, res) => {
 export const getTeacherCourses = async (req, res) => {
   const { userId } = req.params;
   try {
+    await ensureCoordinatorTimetableSchema();
+    await pool.query('ALTER TABLE exam ADD COLUMN IF NOT EXISTS is_timetable_placeholder BOOLEAN NOT NULL DEFAULT FALSE');
     const teacherQuery = await pool.query('SELECT teacher_id FROM teacher WHERE user_id = $1', [userId]);
     if (teacherQuery.rows.length === 0) {
       return res.status(404).json({ status: 'error', message: 'Teacher profile not found.' });
     }
     const teacherId = teacherQuery.rows[0].teacher_id;
 
-    // Returns ONLY course offerings for which NO EXAM has been created yet
+    // Return offerings with no real exam yet, or with a published timetable
+    // whose specific exam type still needs a teacher-created paper.
     const result = await pool.query(`
       SELECT co.course_offering_id, c.course_code, c.course_title, s.section_name
       FROM course_offering co
       JOIN course c ON co.course_id = c.course_id
       JOIN section s ON co.section_id = s.section_id
-      LEFT JOIN exam e ON co.course_offering_id = e.course_offering_id
-      WHERE co.teacher_id = $1 AND e.exam_id IS NULL
+      WHERE co.teacher_id = $1
+        AND (
+          NOT EXISTS (
+            SELECT 1 FROM exam e
+            WHERE e.course_offering_id=co.course_offering_id
+              AND COALESCE(e.is_timetable_placeholder, FALSE)=FALSE
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM coordinator_exam_timetable cet
+            WHERE cet.course_offering_id=co.course_offering_id
+              AND cet.status='Published'
+              AND NOT EXISTS (
+                SELECT 1 FROM exam e2
+                WHERE e2.course_offering_id=cet.course_offering_id
+                  AND e2.exam_type=cet.exam_type
+                  AND COALESCE(e2.is_timetable_placeholder, FALSE)=FALSE
+              )
+          )
+        )
       ORDER BY c.course_title ASC
     `, [teacherId]);
 
@@ -75,6 +96,7 @@ export const getTeacherCourses = async (req, res) => {
 export const getSchedule = async (req, res) => {
   const { userId } = req.params;
   try {
+    await pool.query('ALTER TABLE exam ADD COLUMN IF NOT EXISTS is_timetable_placeholder BOOLEAN NOT NULL DEFAULT FALSE');
     const teacherQuery = await pool.query('SELECT teacher_id FROM teacher WHERE user_id = $1', [userId]);
     if (teacherQuery.rows.length === 0) {
       return res.status(404).json({ status: 'error', message: 'Teacher profile not found.' });
@@ -93,7 +115,8 @@ export const getSchedule = async (req, res) => {
              l.capacity,
              COALESCE(u_inv.first_name || ' ' || u_inv.last_name, 'Unassigned') AS invigilator_name,
              ia.assignment_status,
-             CASE WHEN co.teacher_id = $1 OR e.teacher_id = $1 THEN TRUE ELSE FALSE END AS is_instructor,
+      CASE WHEN COALESCE(e.is_timetable_placeholder, FALSE) THEN FALSE
+           WHEN co.teacher_id = $1 OR e.teacher_id = $1 THEN TRUE ELSE FALSE END AS is_instructor,
              CASE WHEN ia.teacher_id = $1 THEN TRUE ELSE FALSE END AS is_invigilator,
              les.status AS live_session_status,
              les.session_code AS live_session_code,
@@ -170,6 +193,7 @@ export const createExam = async (req, res) => {
 
     // Ensure proposed_date column exists on exam table
     await pool.query('ALTER TABLE exam ADD COLUMN IF NOT EXISTS proposed_date DATE NULL');
+    await pool.query('ALTER TABLE exam ADD COLUMN IF NOT EXISTS is_timetable_placeholder BOOLEAN NOT NULL DEFAULT FALSE');
 
     let targetCourseOfferingId = course_offering_id;
 
@@ -196,15 +220,33 @@ export const createExam = async (req, res) => {
     }
 
     const result_check = await pool.query(
-      'SELECT exam_id, status FROM exam WHERE course_offering_id = $1 LIMIT 1',
-      [targetCourseOfferingId]
+      'SELECT exam_id, status FROM exam WHERE course_offering_id = $1 AND exam_type = $2 AND COALESCE(is_timetable_placeholder, FALSE) = FALSE LIMIT 1',
+      [targetCourseOfferingId, exam_type]
     );
     if (result_check.rows.length > 0) {
       const existing = result_check.rows[0];
       return res.status(409).json({
         status: 'error',
-        message: `An exam already exists for this course (Status: ${existing.status}). You cannot create another exam for the same course offering.`,
+        message: `A ${exam_type} exam already exists for this course (Status: ${existing.status}).`,
       });
+    }
+
+    const placeholder = await pool.query(
+      `SELECT exam_id FROM exam
+       WHERE course_offering_id=$1 AND exam_type=$2
+         AND COALESCE(is_timetable_placeholder, FALSE)=TRUE
+       ORDER BY exam_id DESC LIMIT 1`,
+      [targetCourseOfferingId, exam_type]
+    );
+    if (placeholder.rowCount > 0) {
+      await pool.query(
+        `UPDATE exam
+         SET teacher_id=$1, status='Draft', proposed_date=$2,
+              is_timetable_placeholder=FALSE
+         WHERE exam_id=$3`,
+        [teacher_id, proposed_date || null, placeholder.rows[0].exam_id]
+      );
+      return res.status(200).json({ status: 'success', message: 'Scheduled exam draft claimed.', examId: placeholder.rows[0].exam_id });
     }
 
     if (proposed_date) {
@@ -290,12 +332,12 @@ export const submitToHOD = async (req, res) => {
   try {
     const result = await pool.query(`
       UPDATE exam SET status='PendingHOD', submitted_at=NOW()
-      WHERE exam_id=$1 AND status IN ('Draft','Rejected')
+      WHERE exam_id=$1 AND status='Draft'
         AND EXISTS (SELECT 1 FROM teacher t WHERE t.teacher_id=exam.teacher_id AND ($2='admin' OR t.user_id=$3))
       RETURNING exam_id
     `, [exam_id, req.sessionUser?.role, req.sessionUser?.sub]);
     if (result.rows.length === 0) {
-      return res.status(400).json({ status: 'error', message: 'Exam not found or cannot be submitted in its current status.' });
+      return res.status(400).json({ status: 'error', message: 'Only draft exams can be submitted directly. Rejected exams require a revised paper upload.' });
     }
     await notifyDepartmentHods(exam_id);
     res.status(200).json({ status: 'success', message: 'Exam submitted to HOD for review.' });

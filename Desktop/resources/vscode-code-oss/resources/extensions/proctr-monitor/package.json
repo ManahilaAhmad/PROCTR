@@ -1,0 +1,14 @@
+{
+  "name": "proctr-monitor",
+  "displayName": "PROCTR Monitor",
+  "description": "Keeps the PROCTR exam editor inside the assigned workspace.",
+  "version": "0.1.0",
+  "publisher": "proctr",
+  "engines": {
+    "vscode": ">=1.90.0"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js"
+}
