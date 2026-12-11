@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import pool from './db.js';
+import pool from '../db.js';
 
 const email = process.env.TEST_USER_EMAIL?.trim().toLowerCase();
 const password = process.env.TEST_USER_PASSWORD;

@@ -1,4 +1,4 @@
-import pool from './db.js';
+import pool from '../db.js';
 
 console.log('=== Testing Notification Visibility for Students ===\n');
 

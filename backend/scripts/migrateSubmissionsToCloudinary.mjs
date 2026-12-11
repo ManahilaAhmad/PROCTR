@@ -2,13 +2,13 @@ import fs from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import pool from './db.js';
-import { ensureSubmissionSchema } from './service/submissionSchema.js';
+import pool from '../db.js';
+import { ensureSubmissionSchema } from '../service/submissionSchema.js';
 import {
   prepareSubmissionFiles, uploadSubmissionAssets, deleteSubmissionAssets, readSubmissionAsset, REPORT_FILENAME
-} from './service/submissionStorage.js';
+} from '../service/submissionStorage.js';
 
-const BACKEND_DIR = fileURLToPath(new URL('.', import.meta.url));
+const BACKEND_DIR = fileURLToPath(new URL('..', import.meta.url));
 const LEGACY_ROOT = path.join(BACKEND_DIR, 'uploads', 'submissions');
 const MAX_FILES = 500;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;

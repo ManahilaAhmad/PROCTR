@@ -8,6 +8,7 @@
   <title>PROCTR — Secure Exam Desktop Client</title>
   <link rel="stylesheet" href="styles/main.css" />
   <link rel="stylesheet" href="styles/dashboard-theme.css" />
+  <link rel="stylesheet" href="styles/exam-checking.css" />
 </head>
 <body>
 
@@ -431,7 +432,6 @@
       <!-- Sidebar -->
       <aside class="sidebar teacher-sidebar">
         <div class="sidebar-brand">
-          <div class="logo-badge small">P</div>
           <span>PROCTR</span>
         </div>
         <nav class="sidebar-nav">
@@ -450,6 +450,10 @@
           <button class="nav-item" data-section="t-submissions">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
             <span>Submissions</span>
+          </button>
+          <button class="nav-item" data-section="t-exam-checking">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>Exam Checking</span>
           </button>
         </nav>
         <div class="sidebar-footer">
@@ -615,6 +619,31 @@
             <div class="empty-state">Loading your submission folders…</div>
           </div>
         </section>
+
+        <!-- Exam Checking Section (test-case grading, same API as the website) -->
+        <section id="section-t-exam-checking" class="content-section">
+          <div class="page-header">
+            <div>
+              <h2>Programming Exam Checking</h2>
+              <p class="subtitle">Grade programming exams by running students' code against your test cases</p>
+            </div>
+            <div class="ec-switches">
+              <label class="ec-switch ec-switch-judge0" id="ec-judge0-switch" title="Judge0-checking for this exam">
+                <span class="ec-switch-label">Judge0-checking</span>
+                <input type="checkbox" role="switch" aria-label="Judge0-checking" id="ec-judge0-toggle" checked disabled>
+                <span class="ec-switch-track" aria-hidden="true"><span class="ec-switch-thumb"></span></span>
+              </label>
+              <label class="ec-switch" id="ec-ai-switch" title="AI-checking for this exam">
+                <span class="ec-switch-label">AI-checking</span>
+                <input type="checkbox" role="switch" aria-label="AI-checking" id="ec-ai-toggle" disabled>
+                <span class="ec-switch-track" aria-hidden="true"><span class="ec-switch-thumb"></span></span>
+              </label>
+            </div>
+          </div>
+          <div id="exam-checking-root">
+            <div class="empty-state">Loading your exams…</div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -646,5 +675,6 @@
   <script src="vendor/socket.io.min.js"></script>
   <script src="offlineQueue.js"></script>
   <script src="app.js"></script>
+  <script src="examChecking.js"></script>
 </body>
 </html>

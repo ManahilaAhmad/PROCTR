@@ -4,12 +4,12 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 // Load this backend's .env before initializing the DB and Storage clients.
-dotenv.config({ path: fileURLToPath(new URL('./.env', import.meta.url)) });
+dotenv.config({ path: fileURLToPath(new URL('../.env', import.meta.url)) });
 
 const [{ default: pool }, storage, submissionStorage] = await Promise.all([
-  import('./db.js'),
-  import('./service/supabaseStorage.js'),
-  import('./service/submissionStorage.js'),
+  import('../db.js'),
+  import('../service/supabaseStorage.js'),
+  import('../service/submissionStorage.js'),
 ]);
 
 const { isSupabaseStorageConfigured, getStorageBuckets, uploadStorageObject, toStorageUri, readStorageObject } = storage;

@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { verifyEmailConnection } from './service/emailService.js';
+import { verifyEmailConnection } from '../service/emailService.js';
 
 try {
   await verifyEmailConnection();

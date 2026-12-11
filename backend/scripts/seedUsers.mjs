@@ -4,13 +4,13 @@
 //
 // HOW TO RUN (in your terminal):
 //   cd "d:\University\Curricular\6th sem\fyp\fyp_project\PROCTR\backend"
-//   node seedUsers.mjs
+//   node scripts/seedUsers.mjs  (from the backend folder)
 //
 // This will hash "password123" with bcrypt and insert all real users.
 // =====================================================================
 
 import bcrypt from 'bcryptjs';
-import pool from './db.js';
+import pool from '../db.js';
 
 const PASSWORD = 'password123';
 const SALT_ROUNDS = 10;

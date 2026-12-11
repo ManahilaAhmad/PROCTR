@@ -25,9 +25,11 @@ import proctoringRoutes from './routes/proctoringRoutes.js';
 import submissionRoutes from './routes/submissionRoutes.js';
 import { setIO } from './socketRegistry.js';
 import { ensureSubmissionSchema } from './service/submissionSchema.js';
+import { ensureExamCheckingSchema } from './examChecking/schema.js';
 import adminRoutes from './routes/adminRoutes.js';
 import examFileRoutes from './routes/examFileRoutes.js';
 import whitelistRoutes from './routes/whitelistRoutes.js';
+import examCheckingRoutes from './routes/examCheckingRoutes.js';
 
 // Controllers (for legacy flat-path aliases)
 import { listTeachers, getSharedPapers } from './controllers/teacherController.js';
@@ -172,6 +174,7 @@ app.use('/api/network', networkRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/exam-files', examFileRoutes);
 app.use('/api/whitelist', whitelistRoutes);
+app.use('/api/exam-checking', examCheckingRoutes);
 
 // ── Legacy Flat-Path Aliases (frontend uses these exact URLs) ─
 
@@ -200,6 +203,9 @@ app.use((err, req, res, next) => {
   if (err?.message?.includes('CORS policy')) {
     auditSecurityEvent(req, { eventType: 'CORS_ORIGIN_DENIED', outcome: 'DENIED' }).catch(() => {});
     return res.status(403).json({ status: 'error', message: 'Request origin is not allowed.' });
+  }
+  if (Number.isInteger(err?.status) && err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({ status: 'error', message: err.message });
   }
   if (err?.type === 'entity.too.large') {
     return res.status(413).json({ status: 'error', message: 'Request body is too large.' });
@@ -293,6 +299,7 @@ setIO(io);
 
 // ── Start Server ────────────────────────────────────────────
 await ensureSubmissionSchema();
+await ensureExamCheckingSchema();
 httpServer.listen(PORT, '0.0.0.0', () => {
   console.log(`PROCTR Backend Server (HTTP + Socket.IO) is listening on port ${PORT}`);
 });

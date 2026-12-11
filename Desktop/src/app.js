@@ -388,6 +388,7 @@ document.querySelectorAll('#view-teacher .nav-item').forEach(btn => {
     const section = 'section-' + btn.dataset.section;
     showSection(section, document.querySelectorAll('#view-teacher .nav-item'));
     if (section === 'section-t-submissions') loadTeacherSubmissionLabs();
+    if (section === 'section-t-exam-checking') window.loadExamCheckingSection?.();
   });
 });
 

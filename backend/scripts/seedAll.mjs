@@ -3,13 +3,13 @@
 //
 // HOW TO RUN:
 //   1. Make sure bcryptjs is installed:  npm install bcryptjs
-//   2. Run from backend folder:          node seedAll.mjs
+//   2. Run from backend folder:          npm run seed
 //
 // DB must be empty (or run TRUNCATE first — script handles it)
 // All users login with password: password123
 // =====================================================================
 
-import pool from './db.js';
+import pool from '../db.js';
 
 // ── Shared password hash for "password123" ────────────────────────────
 // Generated with: bcrypt.hash('password123', 10)

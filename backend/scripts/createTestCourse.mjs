@@ -1,4 +1,4 @@
-import pool from './db.js';
+import pool from '../db.js';
 
 const departmentCode = process.env.TEST_DEPARTMENT_CODE || 'CS';
 const courseCode = process.env.TEST_COURSE_CODE || 'CS699';

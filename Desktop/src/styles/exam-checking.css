@@ -1,0 +1,62 @@
+/* Teacher "Exam Checking" section (src/examChecking.js) */
+#exam-checking-root .card { padding: 18px; }
+#exam-checking-root input,
+#exam-checking-root select,
+#exam-checking-root textarea {
+  width: 100%; box-sizing: border-box; border: 1px solid #d7e4ea; border-radius: 8px;
+  padding: 8px 10px; font: inherit; font-size: 13px; color: #263f4b; background: #fff;
+}
+#exam-checking-root textarea.mono { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
+#exam-checking-root button[disabled] { opacity: .5; cursor: wait; }
+
+.ec-field { display: grid; gap: 5px; font-size: 12px; font-weight: 650; color: #637c88; }
+.ec-muted { font-size: 12px; color: #637c88; line-height: 1.5; margin: 3px 0; }
+.ec-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ec-between { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 10px; }
+.ec-grid { display: grid; gap: 8px; margin-bottom: 8px; align-items: end; }
+.ec-grid-q { grid-template-columns: minmax(0, 1fr) 110px; }
+.ec-grid-lang { grid-template-columns: 200px minmax(0, 1fr); }
+.ec-grid-test { grid-template-columns: minmax(0, 1fr) 90px 190px auto; }
+.ec-grid-io { grid-template-columns: 1fr 1fr; align-items: start; }
+
+.ec-question { border: 1px solid #d7e4ea; border-radius: 12px; padding: 14px; margin-top: 14px; }
+.ec-tests { background: #eef5f8; border-radius: 9px; padding: 12px; }
+.ec-test { background: #fff; border: 1px solid #d7e4ea; border-radius: 9px; padding: 10px; margin-top: 8px; }
+
+.ec-review-q { border-top: 1px solid #d7e4ea; padding: 12px 0; }
+.ec-detail { border: 1px solid #d7e4ea; border-radius: 8px; padding: 6px 10px; margin-top: 6px; }
+.ec-detail summary { cursor: pointer; font-size: 13px; }
+.ec-pre {
+  background: #f6f8fa; border: 1px solid #d7e4ea; border-radius: 8px; padding: 8px; margin: 4px 0 0;
+  white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto;
+  font-family: Consolas, "Courier New", monospace; font-size: 12px;
+}
+.ec-total { color: #557987; font-size: 20px; }
+.ec-success { color: #17613a; background: #effaf3; border: 1px solid #c9ecd5; border-radius: 9px; padding: 12px; font-size: 13px; margin-bottom: 12px; }
+
+.ec-pill { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 11px; font-weight: 700; }
+.ec-good { background: #e7f7ee; color: #17613a; }
+.ec-bad { background: #fdecec; color: #b42318; }
+.ec-warn { background: #fff4dd; color: #8a5a00; }
+.ec-info { background: #e5f0f4; color: #35596a; }
+.ec-muted.ec-pill, .ec-pill.ec-muted { background: #e4eef3; color: #637c88; }
+
+/* AI-assisted checking */
+.ec-switches { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-left: auto; }
+.ec-switch { position: relative; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+.ec-switch.disabled { cursor: not-allowed; opacity: .55; }
+.ec-switch-label { font-size: 13px; font-weight: 700; color: #35596a; }
+.ec-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.ec-switch-track { position: relative; width: 36px; height: 20px; border-radius: 99px; background: #d7e4ea; transition: background .2s; }
+.ec-switch-thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: left .2s; }
+.ec-switch input:checked + .ec-switch-track { background: #6d5bd0; }
+.ec-switch input:checked + .ec-switch-track .ec-switch-thumb { left: 18px; }
+.ec-switch input:focus-visible + .ec-switch-track { outline: 2px solid #6d5bd0; outline-offset: 2px; }
+.ec-switch-judge0 input:checked + .ec-switch-track { background: #1f8a70; }
+.ec-switch-judge0 input:focus-visible + .ec-switch-track { outline-color: #1f8a70; }
+.ec-ai { background: #f4f1ff; border: 1px solid #ddd5ff; border-radius: 9px; padding: 10px; margin: 6px 0; font-size: 13px; color: #4b3b9a; }
+.ec-pill.ec-ai { background: #efeaff; color: #4b3b9a; border: none; padding: 2px 9px; margin: 0; }
+.ec-pill.ec-word { background: #e8f1ff; color: #1d4f91; border: none; padding: 2px 9px; margin: 0 0 0 6px; font-size: 11px; }
+details.ec-word { border: 1px solid #cfe0fb; background: #f5f9ff; border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+details.ec-word summary { cursor: pointer; font-size: 13px; font-weight: 700; color: #1d4f91; }
+details.ec-word .ec-pre { white-space: pre-wrap; }
