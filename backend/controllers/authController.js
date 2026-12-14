@@ -1,6 +1,6 @@
 import pool from '../db.js';
 import bcrypt from 'bcryptjs';
-import { getFileUrl } from '../middleware/upload.js';
+import { getFileUrl, storeUploadedFile } from '../middleware/upload.js';
 import {
   expiredSessionCookie,
   issueSession,
@@ -217,7 +217,7 @@ export const login = async (req, res) => {
         name: `${user.first_name} ${user.last_name}`,
         email: user.email,
         userType: user.user_type,
-        profilePictureUrl: user.profile_picture_url,
+        profilePictureUrl: await getFileUrl(req, user.profile_picture_url),
         sessionToken: clientType === 'desktop' ? sessionToken : undefined,
         ...extra,
       }
@@ -299,7 +299,7 @@ export const updateProfilePicture = async (req, res) => {
       return res.status(400).json({ status: 'error', message: 'No file uploaded.' });
     }
 
-    const fileUrl = getFileUrl(req, req.file);
+    const fileUrl = await storeUploadedFile(req, req.file, 'profile', { userId: req.sessionUser?.sub });
 
     // Ensure profile_picture_url column exists on users table
     await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_picture_url TEXT NULL');

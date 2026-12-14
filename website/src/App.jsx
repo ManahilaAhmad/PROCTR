@@ -17,6 +17,7 @@ import AdminPage from "./pages/AdminPage";
 import ForgotPasswordPage from "./pages/ForgotPasswordPage";
 import ResetPasswordPage from "./pages/ResetPasswordPage";
 import SubmissionsPage from "./pages/SubmissionsPage";
+import ExamCheckingPage from "./pages/ExamCheckingPage";
 
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { API_BASE_URL } from "./config/apiConfig";
@@ -99,6 +100,10 @@ export default function App() {
     switch (page) {
       case "submissions":
         return ["student", "teacher"].includes(user?.userType) ? <SubmissionsPage user={user} /> : <p>Access denied.</p>;
+      case "exam-checking":
+        return ["teacher", "admin"].includes(user?.userType) ? <ExamCheckingPage user={user} /> : <p>Access denied.</p>;
+      case "exam-checking-results":
+        return user?.userType === "student" ? <ExamCheckingPage user={user} studentMode /> : <p>Access denied.</p>;
       case "admin-labs":
       case "admin-students":
       case "admin-teachers":
@@ -171,7 +176,7 @@ export default function App() {
     if (page === "reset-password") return <ResetPasswordPage token={resetToken} setPage={navigateTo} />;
 
     const isDashboard = dashboardPages.includes(page) ||
-      ["submissions", "admin-labs", "admin-students", "admin-teachers", "admin-hod", "admin-coordinator", "admin-director", "admin-dec", "admin-admins", "upload", "inv-schedule", "teacher-swaps", "coordinator-broadcast", "live-monitor", "exam-reports", "results", "reports", "dir-papers", "dir-timetable", "dir-labs", "dir-results", "rooms", "dec-exams", "dec-invigilators", "dec-swaps", "inv-exams", "inv-monitor"].includes(page);
+      ["submissions", "exam-checking", "exam-checking-results", "admin-labs", "admin-students", "admin-teachers", "admin-hod", "admin-coordinator", "admin-director", "admin-dec", "admin-admins", "upload", "inv-schedule", "teacher-swaps", "coordinator-broadcast", "live-monitor", "exam-reports", "results", "reports", "dir-papers", "dir-timetable", "dir-labs", "dir-results", "rooms", "dec-exams", "dec-invigilators", "dec-swaps", "inv-exams", "inv-monitor"].includes(page);
 
     if (isDashboard) {
       return (

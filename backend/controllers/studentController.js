@@ -1,4 +1,5 @@
 import pool from '../db.js';
+import { getFileUrl } from '../middleware/upload.js';
 import ensureCoordinatorTimetableSchema from '../service/coordinatorTimetableSchema.js';
 
 /* ===========================================================
@@ -93,7 +94,11 @@ export const getSchedule = async (req, res) => {
         c.course_code ASC
     `, [student_id]);
 
-    res.status(200).json({ status: 'success', schedule: result.rows });
+    const schedule = await Promise.all(result.rows.map(async row => ({
+      ...row,
+      exam_paper_url: row.exam_paper_url ? await getFileUrl(req, row.exam_paper_url) : null,
+    })));
+    res.status(200).json({ status: 'success', schedule });
   } catch (error) {
     console.error('Error fetching student schedule:', error);
     res.status(500).json({ status: 'error', message: 'Failed to fetch student schedule.' });

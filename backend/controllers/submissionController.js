@@ -25,8 +25,8 @@ const HUMAN_MAP = {
 // PostgreSQL holds filenames and Cloudinary identifiers, never file contents.
 // Old disk submissions must be migrated explicitly; there is no disk fallback.
 function requireManifest(row) {
-  if (row.submission_manifest?.provider !== 'cloudinary') {
-    const error = new Error('This older submission must be migrated to Cloudinary. Run npm run migrate:submissions in the backend.');
+  if (!['cloudinary', 'supabase'].includes(row.submission_manifest?.provider)) {
+    const error = new Error('This older submission must be migrated to cloud storage.');
     error.status = 409;
     throw error;
   }
@@ -307,7 +307,7 @@ export const uploadSubmission = async (req, res) => {
              mac_address = EXCLUDED.mac_address,
              submitted_at = NOW()
          RETURNING submission_id`,
-        [student_id, exam_id, `cloudinary://${manifest.folder}`, ipAddress, macAddress, JSON.stringify(manifest)]
+        [student_id, exam_id, manifest.submission_path || `cloudinary://${manifest.folder}`, ipAddress, macAddress, JSON.stringify(manifest)]
       );
       commitAttempted = true;
       await client.query('COMMIT');
@@ -322,7 +322,7 @@ export const uploadSubmission = async (req, res) => {
 
     res.status(200).json({
       status: 'success',
-      message: `Submission saved to Cloudinary: ${preparedFiles.length} file(s) uploaded.`,
+      message: `Submission saved to ${manifest.provider === 'supabase' ? 'Supabase' : 'Cloudinary'}: ${preparedFiles.length} file(s) uploaded.`,
       submission_id: subResult.rows[0].submission_id,
       file_count: preparedFiles.length
     });
@@ -420,7 +420,7 @@ export const getLabStudents = async (req, res) => {
         submission_count: parseInt(r.submission_count, 10) || 1,
         exam_type: r.exam_type,
         file_count: manifest?.files?.length || 0,
-        migration_required: manifest?.provider !== 'cloudinary'
+        migration_required: !['cloudinary', 'supabase'].includes(manifest?.provider)
       };
     });
 
@@ -458,15 +458,15 @@ export const getStudentSubmissionFiles = async (req, res) => {
       return res.status(404).json({ status: 'error', message: 'No submission found for this student.' });
     }
     const submissions = subRes.rows.map(submission => {
-      const cloudinarySubmission = submission.submission_manifest?.provider === 'cloudinary';
-      const manifest = cloudinarySubmission ? submission.submission_manifest : null;
+      const cloudStorageSubmission = ['cloudinary', 'supabase'].includes(submission.submission_manifest?.provider);
+      const manifest = cloudStorageSubmission ? submission.submission_manifest : null;
       return {
         submission_id: submission.submission_id,
         exam_id: submission.exam_id,
         exam_type: submission.exam_type,
         submitted_at: submission.submitted_at,
         has_report: Boolean(manifest?.report),
-        migration_required: !cloudinarySubmission,
+        migration_required: !cloudStorageSubmission,
         files: manifest ? listManifestFiles(manifest) : []
       };
     });
@@ -527,18 +527,18 @@ export const getStudentOwnLabs = async (req, res) => {
         });
       }
       if (row.submission_id !== null) {
-        const hasCloudinaryManifest = row.submission_manifest?.provider === 'cloudinary';
+        const hasCloudStorageManifest = ['cloudinary', 'supabase'].includes(row.submission_manifest?.provider);
         courses.get(row.course_id).submissions.push({
           submission_id: row.submission_id,
           course_offering_id: row.course_offering_id,
           label: `${row.exam_type || 'Exam'} (${row.section_name})`,
           exam_type: row.exam_type,
           submitted_at: row.submitted_at,
-          files: hasCloudinaryManifest
+          files: hasCloudStorageManifest
             ? listManifestFiles(requireManifest({ submission_manifest: row.submission_manifest }))
               .map(file => ({ ...file, submission_id: row.submission_id }))
             : [],
-          files_unavailable: hasCloudinaryManifest
+          files_unavailable: hasCloudStorageManifest
             ? null
             : 'This older submission must be migrated to Cloudinary before its files can be accessed.',
         });
