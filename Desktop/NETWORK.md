@@ -36,3 +36,18 @@ machine rather than the backend PC.
 
 Keep all devices on the same trusted lab network and configure the lab's CIDR
 range in the Admin module before conducting an exam.
+
+## USB blocking on Windows
+
+USB insertion detection and reporting work during an exam for a normal Desktop
+run. Blocking/unmounting a USB storage device changes protected Windows state,
+so run the student Desktop elevated for a real lab exam:
+
+```powershell
+.\start-secure.ps1
+```
+
+Accept the Windows UAC prompt. This starts an elevated Electron process; its
+Python sensor child inherits the permission needed to apply and later restore
+the USB storage policy. Normal `npm start` is still suitable for UI and
+workflow testing, but cannot guarantee OS-level USB blocking.

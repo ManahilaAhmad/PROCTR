@@ -38,6 +38,11 @@ DEFAULT_WHITELISTED_PROCESSES = {
     "conhost.exe",
     "svchost.exe",
 
+    # Exam question papers are often supplied as Word documents.  Word is an
+    # approved exam application, so it must stay available while the student
+    # is in the secure workspace.
+    "winword.exe",
+
     # Web Browsers (permitted for exam paper viewer and whitelisted docs)
     "chrome.exe",
     "msedge.exe",

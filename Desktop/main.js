@@ -21,6 +21,19 @@ const activeSubmissions = new Map();
 const signedInUsers = new Map();
 let tray;
 let quitting = false;
+
+function hasActiveStudentExam() {
+  return activeSubmissions.size > 0;
+}
+
+function showActiveExamExitBlocked(window) {
+  return dialog.showMessageBox(window || mainWindow, {
+    type: 'warning',
+    title: 'Exam in progress',
+    message: 'PROCTR cannot close while your exam session is active.',
+    detail: 'Submit your work and leave the exam environment, or wait for the invigilator to end the session.'
+  });
+}
 const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
 app.on('second-instance', () => {
@@ -116,6 +129,13 @@ function createWindow() {
     if (!navigationUrl.startsWith('file:')) event.preventDefault();
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  examWindow.webContents.on('before-input-event', (event, input) => {
+    const isReload = input.key === 'F5' || ((input.control || input.meta) && String(input.key).toLowerCase() === 'r');
+    if (isReload && activeSubmissions.has(examWindow.webContents.id)) {
+      event.preventDefault();
+      examWindow.webContents.send('app-close-warning');
+    }
+  });
 
   // An active exam must be ended through the exam workflow before the window
   // can close. Keep this check in the main process so it also covers Alt+F4.
@@ -125,12 +145,8 @@ function createWindow() {
       e.preventDefault();
       if (!examWindow.__activeExamCloseNotice) {
         examWindow.__activeExamCloseNotice = true;
-        void dialog.showMessageBox(examWindow, {
-          type: 'warning',
-          title: 'Exam in progress',
-          message: 'PROCTR cannot close while your exam session is active.',
-          detail: 'Wait for the invigilator to end the session, then submit your work and leave the exam environment.'
-        }).finally(() => { examWindow.__activeExamCloseNotice = false; });
+        void showActiveExamExitBlocked(examWindow)
+          .finally(() => { examWindow.__activeExamCloseNotice = false; });
       }
       return;
     }
@@ -241,6 +257,10 @@ app.whenReady().then(() => {
     { label: 'Open backup folder', click: () => shell.openPath(submissionQueue.directory) },
     { label: 'Retry saved submissions', click: () => { for (const job of submissionQueue.jobs.values()) job.nextRetry = 0; void flushSubmissions(); } },
     { label: 'Quit', click: async () => {
+      if (hasActiveStudentExam()) {
+        await showActiveExamExitBlocked(mainWindow);
+        return;
+      }
       try {
         for (const webContentsId of activeSubmissions.keys()) backupActiveSubmission(webContentsId);
       } catch (error) { dialog.showErrorBox('Submission was not saved', error.message); return; }
@@ -343,7 +363,7 @@ function downloadBuffer(urlString, redirectsLeft = 5) {
       parsedUrl = new URL(urlString);
       const hostname = parsedUrl.hostname.toLowerCase();
       const allowedCloudinaryHost = hostname === 'res.cloudinary.com' || hostname.endsWith('.cloudinary.com') || hostname.endsWith('.cloudinary.net');
-      if (parsedUrl.protocol !== 'https:' || !allowedCloudinaryHost) throw new Error('Starter code must use an approved HTTPS Cloudinary URL.');
+      if (parsedUrl.protocol !== 'https:' || !allowedCloudinaryHost) throw new Error('Exam material must use an approved HTTPS Cloudinary URL.');
     } catch (error) {
       reject(error);
       return;
@@ -355,18 +375,18 @@ function downloadBuffer(urlString, redirectsLeft = 5) {
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         response.resume();
-        return reject(new Error(`Starter-code download failed (HTTP ${response.statusCode}).`));
+        return reject(new Error(`Exam-material download failed (HTTP ${response.statusCode}).`));
       }
       const chunks = [];
       let total = 0;
       response.on('data', chunk => {
         total += chunk.length;
-        if (total > 50 * 1024 * 1024) request.destroy(new Error('Starter-code package exceeds the 50 MB download limit.'));
+        if (total > 50 * 1024 * 1024) request.destroy(new Error('Exam material exceeds the 50 MB download limit.'));
         else chunks.push(chunk);
       });
       response.on('end', () => resolve(Buffer.concat(chunks)));
     });
-    request.on('timeout', () => request.destroy(new Error('Starter-code download timed out.')));
+    request.on('timeout', () => request.destroy(new Error('Exam-material download timed out.')));
     request.on('error', reject);
   });
 }
@@ -420,7 +440,13 @@ function getMacAddress() {
   return '00:00:00:00:00:00';
 }
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (hasActiveStudentExam() && !quitting) {
+    event.preventDefault();
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send('app-close-warning');
+    void showActiveExamExitBlocked(mainWindow);
+    return;
+  }
   for (const webContentsId of activeSubmissions.keys()) {
     try { backupActiveSubmission(webContentsId); } catch { /* Normal close reports errors; forced shutdown cannot be blocked reliably. */ }
   }
@@ -478,11 +504,13 @@ ipcMain.handle('start-exam-workspace', async (event, { examId, studentId, submis
     // Create course workspace directory tree and Submissions folder
     const submissionsPath = path.join(workspacePath, 'Submissions');
     const starterPath = path.join(workspacePath, 'starter_code');
+    const questionPaperPath = path.join(workspacePath, 'QuestionPaper');
     const logsPath = path.join(workspacePath, 'logs');
 
     fs.mkdirSync(workspacePath, { recursive: true });
     fs.mkdirSync(submissionsPath, { recursive: true });
     fs.mkdirSync(starterPath, { recursive: true });
+    fs.mkdirSync(questionPaperPath, { recursive: true });
     fs.mkdirSync(logsPath, { recursive: true });
 
     // Restart Python sensor engine ONLY for Student sessions
@@ -554,6 +582,26 @@ ipcMain.handle('download-exam-paper', async (_event, fileUrl) => {
     return { status: 'success', contentBase64: buffer.toString('base64') };
   } catch (error) {
     console.error('[ExamPaper] Download failed:', error.message);
+    return { status: 'error', message: error.message };
+  }
+});
+
+// Save the released paper inside the local exam workspace as well as trying
+// to preview it. This gives every student a reliable, offline local copy even
+// where Chromium cannot display a Word/PDF file in its embedded frame.
+ipcMain.handle('install-exam-paper', async (_event, { workspacePath, fileUrl, originalName }) => {
+  try {
+    if (!workspacePath || !fileUrl) return { status: 'error', message: 'Question-paper location is missing.' };
+    const paperRoot = path.resolve(requireExamWorkspace(workspacePath), 'QuestionPaper');
+    fs.mkdirSync(paperRoot, { recursive: true });
+    const buffer = await downloadBuffer(fileUrl);
+    const requestedName = path.basename(originalName || new URL(fileUrl).pathname || 'question-paper');
+    const safeName = requestedName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'question-paper';
+    const paperPath = path.join(paperRoot, safeName);
+    fs.writeFileSync(paperPath, buffer);
+    return { status: 'success', paperPath, paperFolder: paperRoot };
+  } catch (error) {
+    console.error('[ExamPaper] Installation failed:', error.message);
     return { status: 'error', message: error.message };
   }
 });

@@ -389,6 +389,10 @@ export default function CoordinatorPage({ activePage, user }) {
   const safeLabs     = (Array.isArray(labs) ? labs : []).filter(Boolean);
   const safeApproved = (Array.isArray(approvedExams) ? approvedExams : []).filter(Boolean);
   const safeOfferings = (Array.isArray(schedulableOfferings) ? schedulableOfferings : []).filter(Boolean);
+  const selectedOffering = safeOfferings.find((offering) => String(offering.course_offering_id) === String(schedOffering));
+  const availableExamTypes = Array.isArray(selectedOffering?.available_exam_types)
+    ? selectedOffering.available_exam_types
+    : ["LabMid", "LabFinal", "LabPractical"];
   const groupedSchedule = (() => {
     const programs = new Map();
     const sortedSchedule = [...safeSchedule].sort((a, b) => {
@@ -467,7 +471,13 @@ export default function CoordinatorPage({ activePage, user }) {
                   );
                 })}
             </Select> : <>
-              <Select label="Program / Batch / Section / Course" value={schedOffering} onChange={(e) => setSchedOffering(e.target.value)} disabled={editingIndependentSchedule}>
+              <Select label="Program / Batch / Section / Course" value={schedOffering} onChange={(e) => {
+                const offeringId = e.target.value;
+                setSchedOffering(offeringId);
+                const offering = safeOfferings.find((item) => String(item.course_offering_id) === String(offeringId));
+                const types = Array.isArray(offering?.available_exam_types) ? offering.available_exam_types : [];
+                if (types.length && !types.includes(schedExamType)) setSchedExamType(types[0]);
+              }} disabled={editingIndependentSchedule}>
                 <option value="">{safeOfferings.length ? "Select a course offering..." : "No course offerings available"}</option>
                 {safeOfferings.map(offering => (
                   <option key={offering.course_offering_id} value={offering.course_offering_id}>
@@ -475,10 +485,13 @@ export default function CoordinatorPage({ activePage, user }) {
                   </option>
                 ))}
               </Select>
-              <Select label="Exam Type" value={schedExamType} onChange={(e) => setSchedExamType(e.target.value)} disabled={editingIndependentSchedule}>
-                <option value="LabMid">Lab Mid</option>
-                <option value="LabFinal">Lab Final</option>
-                <option value="LabPractical">Lab Practical</option>
+              <Select label="Exam Type" value={schedExamType} onChange={(e) => setSchedExamType(e.target.value)} disabled={editingIndependentSchedule || !schedOffering}>
+                {!schedOffering && <option value="">Select a course first...</option>}
+                {availableExamTypes.map((examType) => (
+                  <option key={examType} value={examType}>
+                    {examType === "LabMid" ? "Lab Mid" : examType === "LabFinal" ? "Lab Final" : "Lab Practical"}
+                  </option>
+                ))}
               </Select>
             </>}
             <Input label="Date" type="date" min={new Date().toISOString().split('T')[0]} value={schedDate} onChange={(e) => setSchedDate(e.target.value)} />

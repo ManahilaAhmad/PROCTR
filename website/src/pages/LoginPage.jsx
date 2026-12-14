@@ -105,7 +105,8 @@ const loginStyles = `
   .login-illustration { filter: drop-shadow(0 14px 28px rgba(43,168,207,.42)); }
   @media (min-width: 1260px) and (max-width: 1439px) {
     .login-hero-copy { width: 260px; }
-    .login-hero-logo { margin-bottom: 600px; }
+    /* Keep the heading and benefit row inside the laptop-height viewport. */
+    .login-hero-logo { margin-bottom: 42px; }
     .login-hero-logo-mark { width: 50px; height: 50px; flex-basis: 50px; }
     .login-hero-logo-mark svg { width: 30px; height: 30px; }
     .login-hero-logo-name { font-size: 24px; }

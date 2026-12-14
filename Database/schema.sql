@@ -346,7 +346,8 @@ CREATE TABLE invigilator_assignment (
     invigilator_assignment_id  INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     schedule_id                INT NOT NULL REFERENCES exam_schedule(schedule_id),
     teacher_id                 INT NOT NULL REFERENCES teacher(teacher_id),
-    assigned_by                INT NOT NULL REFERENCES dec_member(dec_member_id),
+    -- NULL means the course teacher was assigned automatically by the system.
+    assigned_by                INT NULL REFERENCES dec_member(dec_member_id),
     assignment_status          VARCHAR(20) NOT NULL DEFAULT 'Pending'
                                CHECK (assignment_status IN ('Pending','Confirmed','Swapped')),
     assigned_at                TIMESTAMP NOT NULL DEFAULT NOW(),
