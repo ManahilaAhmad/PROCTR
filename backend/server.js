@@ -5,8 +5,12 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import multer from 'multer';
 import { createServer } from 'http';
+import { createServer as createHttpsServer } from 'https';
+import { readFileSync, existsSync } from 'fs';
 import { Server as SocketIOServer } from 'socket.io';
-import { securityHeaders, createRateLimiter, auditSecurityEvent, verifyRequestOrigin } from './middleware/security.js';
+import { securityHeaders, createRateLimiter, auditSecurityEvent, verifyRequestOrigin, isSameOrigin, isSameHostWebsite } from './middleware/security.js';
+import { startCheatingDetectionService } from './cheatingDetection/supervisor.js';
+import { startDetectionWatcher } from './cheatingDetection/jobTracker.js';
 import { extractSessionToken, validateSessionToken, requireRole, requireSelfBody, requireSession } from './middleware/sessionAuth.js';
 import { userHasExamAccess } from './middleware/examAuthorization.js';
 
@@ -26,10 +30,16 @@ import submissionRoutes from './routes/submissionRoutes.js';
 import { setIO } from './socketRegistry.js';
 import { ensureSubmissionSchema } from './service/submissionSchema.js';
 import { ensureExamCheckingSchema } from './examChecking/schema.js';
+import { ensureCheatingDetectionSchema } from './cheatingDetection/schema.js';
 import adminRoutes from './routes/adminRoutes.js';
 import examFileRoutes from './routes/examFileRoutes.js';
 import whitelistRoutes from './routes/whitelistRoutes.js';
 import examCheckingRoutes from './routes/examCheckingRoutes.js';
+import fileRoutes from './routes/fileRoutes.js';
+import { duplicateRequestGuard } from './middleware/duplicateRequestGuard.js';
+import { ensureStorageBuckets } from './service/supabaseStorage.js';
+import { fileEncryptionEnabled, transportEncryptionEnabled } from './service/fileCrypto.js';
+import { startLogArchiver } from './service/logArchive.js';
 
 // Controllers (for legacy flat-path aliases)
 import { listTeachers, getSharedPapers } from './controllers/teacherController.js';
@@ -46,6 +56,8 @@ app.set('trust proxy', process.env.TRUST_PROXY === 'true');
 const configuredOrigins = new Set([
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'https://localhost:5173',
+  'https://127.0.0.1:5173',
   ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []),
   ...(process.env.ALLOWED_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean),
 ].map(value => value.replace(/\/$/, '')));
@@ -71,6 +83,8 @@ const corsOptionsForRequest = (req, callback) => {
   if (req.get('origin') === 'null' && isDesktopRequest) {
     return callback(null, { ...corsOptions, origin: 'null' });
   }
+  // The website served by this backend itself (see "Website" below), on whatever address it is opened at.
+  if (isSameOrigin(req) || isSameHostWebsite(req)) return callback(null, { ...corsOptions, origin: true });
   callback(null, corsOptions);
 };
 
@@ -78,10 +92,13 @@ const corsOptionsForRequest = (req, callback) => {
 app.use(securityHeaders);
 app.use(cors(corsOptionsForRequest));
 app.use(verifyRequestOrigin(configuredOrigins));
-// Desktop sends base64 files in JSON (40 MB decoded total plus encoding).
-app.use('/api/submission/upload', express.json({ limit: '64mb' }));
+// Desktop sends base64 files in JSON (40 MB decoded total plus encoding), encrypted and
+// base64-encoded again for transport, so allow for two rounds of base64 growth.
+app.use('/api/submission/upload', express.json({ limit: '100mb' }));
 app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || '25mb', strict: true }));
 app.use(createRateLimiter({ windowMs: 15 * 60 * 1000, limit: 600 }));
+// Double-click protection: identical create/update/delete requests are not run twice at once.
+app.use(duplicateRequestGuard);
 
 // Serve uploaded exam papers statically
 app.use('/uploads', (req, res, next) => {
@@ -129,7 +146,8 @@ app.get('/api/test-db', async (req, res) => {
 });
 
 // Auto-enforce unique course offering per section constraint on database startup
-pool.query(`
+// (run with retries during start-up below).
+const ensureDatabaseConstraints = () => pool.query(`
   DO $$
   BEGIN
     IF NOT EXISTS (
@@ -156,7 +174,7 @@ pool.query(`
       CHECK (notification_type IN ('Exam','Schedule','Approved','AI','MOSS','Invigilation','System'));
     END IF;
   END $$;
-`).catch(err => console.log("Database constraint check:", err.message));
+`);
 
 // ── Primary Namespaced Routes ───────────────────────────────
 app.use('/api/auth', authRoutes);
@@ -175,6 +193,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/exam-files', examFileRoutes);
 app.use('/api/whitelist', whitelistRoutes);
 app.use('/api/exam-checking', examCheckingRoutes);
+app.use('/api/files', fileRoutes);
 
 // ── Legacy Flat-Path Aliases (frontend uses these exact URLs) ─
 
@@ -191,6 +210,26 @@ app.post('/api/swap-requests/dec/review', requireSession, requireRole('dec', 'ad
 app.get('/api/schedule', requireSession, requireRole('director', 'dec', 'admin'), coordGetSchedule);
 app.get('/api/labs', requireSession, requireRole('director', 'dec', 'coordinator', 'admin'), getLabs);
 app.get('/api/director/papers', requireSession, requireRole('director', 'admin'), getSharedPapers);
+
+// Unknown API paths are JSON 404s, never the website page.
+app.use('/api', (req, res) => res.status(404).json({ status: 'error', message: 'Not found.' }));
+
+// ── Website ─────────────────────────────────────────────────
+// The built website (website/dist, from `npm run build`) is served by this backend on the
+// same HTTPS address, so one process serves everything. Pages are routed in the browser,
+// so unknown page paths get index.html.
+const websiteDir = path.resolve(__dirname, process.env.WEBSITE_DIST_DIR || '../website/dist');
+if (process.env.SERVE_WEBSITE !== 'false' && existsSync(path.join(websiteDir, 'index.html'))) {
+  app.use(express.static(websiteDir, {
+    index: 'index.html',
+    // Built assets have content hashes in their names, so they can be cached; pages cannot.
+    setHeaders: (res, filePath) => res.setHeader('Cache-Control', filePath.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache'),
+  }));
+  app.get(/^\/(?!api\/|uploads\/|socket\.io\/).*/, (req, res) => res.sendFile(path.join(websiteDir, 'index.html')));
+  console.log(`[Website] Serving ${websiteDir}`);
+} else if (process.env.SERVE_WEBSITE !== 'false') {
+  console.warn('[Website] website/dist not found: run "npm run build" in PROCTR (or website) to serve the website from the backend.');
+}
 
 // ── Multer Error Handler ────────────────────────────────────
 app.use((err, req, res, next) => {
@@ -220,7 +259,21 @@ app.use((err, req, res, next) => {
 // `session:<SESSION_CODE>` (see socketRegistry.js) and receive
 // `live_violation` events the instant a student's desktop client
 // reports a hard violation — no polling delay.
-const httpServer = createServer(app);
+// HTTPS encrypts everything between lab PCs and this backend: logins, session tokens,
+// exam papers, submissions and live monitoring. Certificates: `npm run make-cert`.
+const HTTPS_ENABLED = process.env.HTTPS_ENABLED === 'true';
+function loadTlsOptions() {
+  const resolveFromBackend = file => path.resolve(__dirname, file);
+  const certFile = resolveFromBackend(process.env.HTTPS_CERT_FILE || '../certs/server.crt');
+  const keyFile = resolveFromBackend(process.env.HTTPS_KEY_FILE || '../certs/server.key');
+  if (!existsSync(certFile) || !existsSync(keyFile)) {
+    // Refuse to fall back to plain HTTP silently: that would send passwords unencrypted.
+    throw new Error(`HTTPS_ENABLED=true but the certificate files are missing (${certFile}, ${keyFile}). Run "npm run make-cert" in the backend folder.`);
+  }
+  return { cert: readFileSync(certFile), key: readFileSync(keyFile), minVersion: 'TLSv1.2' };
+}
+const httpServer = HTTPS_ENABLED ? createHttpsServer(loadTlsOptions(), app) : createServer(app);
+if (!HTTPS_ENABLED) console.warn('[Security] HTTPS_ENABLED is not true: logins, tokens and files travel unencrypted on the network.');
 
 const socketCorsOptions = {
   ...corsOptions,
@@ -232,8 +285,18 @@ const socketCorsOptions = {
   },
 };
 
+// Per request, so the website served from this machine's own address (any IP or name) can connect.
+const socketCorsForRequest = (rawReq, callback) => {
+  const req = {
+    protocol: rawReq.socket?.encrypted ? 'https' : 'http',
+    get: name => rawReq.headers[String(name).toLowerCase()],
+  };
+  if (isSameOrigin(req) || isSameHostWebsite(req)) return callback(null, { ...socketCorsOptions, origin: true });
+  callback(null, socketCorsOptions);
+};
+
 const io = new SocketIOServer(httpServer, {
-  cors: socketCorsOptions
+  cors: socketCorsForRequest
 });
 
 io.use(async (socket, next) => {
@@ -298,8 +361,32 @@ io.on('connection', (socket) => {
 setIO(io);
 
 // ── Start Server ────────────────────────────────────────────
-await ensureSubmissionSchema();
-await ensureExamCheckingSchema();
+// The database is reached over the internet (Supabase), where a connection can drop now and
+// then. Retry start-up steps instead of letting one dropped connection stop the backend.
+async function withRetry(label, task, attempts = 6) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await task();
+    } catch (error) {
+      if (attempt >= attempts) throw new Error(`${label} failed after ${attempts} attempts: ${error.message}`);
+      const seconds = Math.min(30, 2 ** attempt);
+      console.warn(`[Startup] ${label} failed (${error.message}). Retrying in ${seconds}s (attempt ${attempt + 1} of ${attempts})...`);
+      await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+    }
+  }
+}
+await withRetry('Database check', () => pool.query('SELECT 1'));
+// Not fatal: a data problem here is logged, as before, rather than stopping the backend.
+await withRetry('Database constraints', ensureDatabaseConstraints, 4).catch(err => console.warn('[Startup]', err.message));
+await withRetry('Submission tables', ensureSubmissionSchema);
+await withRetry('Exam checking tables', ensureExamCheckingSchema);
+await withRetry('Cheating detection tables', ensureCheatingDetectionSchema);
+await ensureStorageBuckets().catch(err => console.warn('[Storage]', err.message));
+if (!fileEncryptionEnabled()) console.warn('[Security] FILE_ENCRYPTION_KEY is not set: files are stored in Supabase unencrypted.');
+if (!transportEncryptionEnabled()) console.warn('[Security] TRANSPORT_* keys are not set: desktop uploads and paper downloads are not encrypted.');
+startLogArchiver();
+startCheatingDetectionService();
+startDetectionWatcher();
 httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`PROCTR Backend Server (HTTP + Socket.IO) is listening on port ${PORT}`);
+  console.log(`PROCTR Backend Server (${HTTPS_ENABLED ? 'HTTPS' : 'HTTP'} + Socket.IO) is listening on port ${PORT}`);
 });

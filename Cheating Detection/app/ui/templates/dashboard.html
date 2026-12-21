@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PROCTR – Cheating Detection</title>
+  <style>
+    :root {
+      --bg: #f8fafc; --surface: #ffffff; --surface-soft: #f1f5f9;
+      --border: #e2e8f0; --text: #0f172a; --muted: #64748b;
+      --primary: #2563eb; --primary-hover: #1d4ed8;
+      --green: #16a34a; --green-bg: #dcfce7;
+      --amber: #d97706; --amber-bg: #fef3c7;
+      --red: #dc2626; --red-bg: #fee2e2;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); }
+    header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    header h1 { margin: 0; font-size: 18px; font-weight: 700; }
+    .sub { font-size: 13px; color: var(--muted); }
+    .role-switch { display: flex; gap: 8px; background: var(--surface-soft); padding: 4px; border-radius: 10px; }
+    .role-btn { border: 0; background: transparent; color: var(--muted); padding: 8px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    .role-btn.active { background: var(--surface); color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-soft); color: var(--muted); }
+    .pill.ok { background: var(--green-bg); color: var(--green); }
+    .pill.warn { background: var(--amber-bg); color: var(--amber); }
+    .pill.danger { background: var(--red-bg); color: var(--red); }
+
+    .teacher-layout { display: grid; grid-template-columns: 280px 1fr; min-height: calc(100vh - 66px); }
+    aside { background: var(--surface); border-right: 1px solid var(--border); padding: 18px; }
+    .main-area { padding: 24px; max-width: 1120px; width: 100%; margin: 0 auto; }
+    .student-container { max-width: 620px; margin: 36px auto; padding: 0 16px; }
+
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 18px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+    .card h2 { margin: 0 0 6px; font-size: 17px; }
+    .card h3 { margin: 0 0 10px; font-size: 15px; }
+    .step-badge { display: inline-block; background: #dbeafe; color: var(--primary); font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-bottom: 8px; text-transform: uppercase; letter-spacing: .04em; }
+
+    label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; color: #334155; }
+    input, select, textarea { width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; background: var(--surface); color: var(--text); }
+    input[type="file"] { padding: 8px; background: var(--surface-soft); }
+    button { background: var(--primary); color: #fff; border: 0; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; font-size: 14px; }
+    button:hover { background: var(--primary-hover); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    button.secondary { background: var(--surface-soft); color: var(--text); border: 1px solid var(--border); }
+    button.secondary:hover { background: #e2e8f0; }
+    button.success { background: var(--green); }
+    button.success:hover { background: #15803d; }
+    button.lg { padding: 12px 22px; font-size: 15px; }
+
+    .exam-item { padding: 11px 12px; border: 1px solid var(--border); border-radius: 9px; margin-bottom: 8px; cursor: pointer; background: var(--surface); }
+    .exam-item.active { border-color: var(--primary); background: #eff6ff; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 860px) { .teacher-layout { grid-template-columns: 1fr; } .grid-2 { grid-template-columns: 1fr; } }
+
+    table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 8px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); background: var(--surface-soft); }
+
+    .banner { padding: 12px 14px; border-radius: 8px; font-size: 13px; margin: 10px 0; }
+    .banner.info { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; }
+    .banner.ok { background: var(--green-bg); border: 1px solid #86efac; color: #166534; }
+    .banner.err { background: var(--red-bg); border: 1px solid #fca5a5; color: #991b1b; }
+    .banner.warn { background: var(--amber-bg); border: 1px solid #fde68a; color: #92400e; }
+
+    pre.code { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; font-family: var(--mono); font-size: 12px; overflow-x: auto; white-space: pre-wrap; margin: 6px 0; }
+    .row-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+    details summary { cursor: pointer; font-weight: 600; font-size: 14px; color: #334155; }
+    .pct-big { font-size: 20px; font-weight: 800; }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>PROCTR – MOSS Cheating Detection</h1>
+    <div class="sub">Simple Workflow: Teacher Creates Exam → Students Submit → Teacher Runs MOSS &amp; Views Report</div>
+  </div>
+  <div class="role-switch">
+    <button id="btnRoleTeacher" class="role-btn active" onclick="setRole('teacher')">👩‍🏫 Teacher Portal</button>
+    <button id="btnRoleStudent" class="role-btn" onclick="setRole('student')">👨‍🎓 Student Portal</button>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;">
+    <span id="healthPill" class="pill">Checking MOSS...</span>
+    <a href="/docs" target="_blank" style="font-size:12px;color:var(--muted);">API Docs</a>
+  </div>
+</header>
+
+<!-- ==================== TEACHER PORTAL ==================== -->
+<div id="teacherView" class="teacher-layout">
+  <aside>
+    <h3 style="margin-top:0;">+ New Exam</h3>
+    <label>Exam Title</label>
+    <input id="newExamTitle" placeholder="e.g. CS102 Midterm Lab" />
+    <label>Languages</label>
+    <input id="newExamLangs" value="cc,python,java" />
+    <div class="row-actions"><button style="width:100%;" onclick="createExam()">Create Exam</button></div>
+
+    <hr style="border:0;border-top:1px solid var(--border);margin:18px 0;" />
+    <h3 style="margin:0 0 10px;font-size:14px;color:var(--muted);">Your Exams</h3>
+    <div id="examList"></div>
+  </aside>
+
+  <div class="main-area">
+    <div id="noExamBox" class="card">
+      <h2>Welcome, Teacher</h2>
+      <p class="sub">Create a new exam on the left or select an existing exam to upload a paper, receive student submissions, and run Stanford MOSS detection.</p>
+    </div>
+
+    <div id="teacherWorkspace" style="display:none;">
+      <div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+        <div>
+          <h2 id="tExamTitle" style="margin:0;"></h2>
+          <div id="tExamMeta" class="sub"></div>
+        </div>
+        <div class="row-actions" style="margin-top:0;">
+          <span id="tExamStatusPill" class="pill"></span>
+          <button class="secondary" onclick="refreshTeacherExam()">Refresh</button>
+        </div>
+      </div>
+
+      <div id="teacherFeedback"></div>
+
+      <!-- STEP 1: EXAM PAPER & OPTIONAL STARTER CODE -->
+      <div class="card">
+        <span class="step-badge">Step 1 · Exam Setup</span>
+        <h3>Upload Exam Paper &amp; Optional Starter Code</h3>
+        <div class="grid-2">
+          <div>
+            <label>Exam Paper (.docx or .pdf)</label>
+            <input type="file" id="paperFile" accept=".docx,.pdf" />
+            <div class="row-actions">
+              <button onclick="uploadExamPaper()">Upload Paper &amp; Extract Questions</button>
+              <button class="secondary" onclick="openExamDirectly()">Open Exam Without Paper</button>
+            </div>
+          </div>
+          <div>
+            <label>Optional Starter / Base Code (-b excluded by MOSS)</label>
+            <input type="file" id="baseFile" />
+            <div class="row-actions">
+              <button class="secondary" onclick="uploadStarterCode()">Upload Starter Code</button>
+            </div>
+          </div>
+        </div>
+        <div id="questionsBox" style="margin-top:14px;"></div>
+      </div>
+
+      <!-- STEP 2: STUDENT SUBMISSIONS & CLOSE + RUN MOSS -->
+      <div class="card">
+        <span class="step-badge">Step 2 · Student Submissions &amp; Detection</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <h3 style="margin-bottom:4px;">Submitted Students (<span id="subCount">0</span>)</h3>
+            <div class="sub">Students can submit via the <strong>Student Portal</strong> tab above. When ready, close the exam and run Stanford MOSS.</div>
+          </div>
+          <button id="btnRunMoss" class="lg success" onclick="closeExamAndDetect()">Close Exam &amp; Start MOSS Detection</button>
+        </div>
+        <div id="studentSubmissionsTable" style="margin-top:12px;"></div>
+      </div>
+
+      <!-- STEP 3: FINAL CHEATING DETECTION REPORT -->
+      <div class="card">
+        <span class="step-badge">Step 3 · Final Cheating Detection Report</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:8px;">
+          <h3 style="margin:0;">Student-to-Student Similarity Percentage &amp; Reasoning Report</h3>
+          <div id="downloadButtons" class="row-actions" style="margin-top:0;display:none;">
+            <a id="dlPdf" class="secondary" style="text-decoration:none;padding:8px 12px;border-radius:8px;background:#dc2626;color:#fff;font-size:13px;font-weight:600;" href="#" download>Download PDF Record</a>
+            <a id="dlDocx" class="secondary" style="text-decoration:none;padding:8px 12px;border-radius:8px;background:#2563eb;color:#fff;font-size:13px;font-weight:600;" href="#" download>Download Word (.docx)</a>
+            <a id="dlHtml" class="secondary" style="text-decoration:none;padding:8px 12px;border-radius:8px;background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;font-size:13px;font-weight:600;" href="#" download>Download HTML</a>
+          </div>
+        </div>
+        <div id="reportContainer">
+          <div class="sub">Run MOSS detection in Step 2 to generate the student similarity report.</div>
+        </div>
+      </div>
+
+      <!-- ADVANCED / DIAGNOSTICS -->
+      <div class="card">
+        <details>
+          <summary>Advanced Details: Question Mappings, Submission Manifests, MOSS Runs &amp; Error Logs</summary>
+          <div id="advancedDetails" style="margin-top:12px;"></div>
+        </details>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== STUDENT PORTAL ==================== -->
+<div id="studentView" class="student-container" style="display:none;">
+  <div class="card">
+    <span class="step-badge">Student Submission</span>
+    <h2>Submit Your Exam Solution</h2>
+    <p class="sub">Select your exam, enter your name and ID, attach your files (Word, PDF, ZIP, code files, or screenshots), and click Done.</p>
+
+    <label>Select Exam</label>
+    <select id="stuExamSelect"></select>
+
+    <div class="grid-2">
+      <div>
+        <label>Your Full Name</label>
+        <input id="stuFullName" placeholder="e.g. Ayesha Khan" />
+      </div>
+      <div>
+        <label>Student ID / Roll Number</label>
+        <input id="stuRollNo" placeholder="e.g. 231593" />
+      </div>
+    </div>
+
+    <label>Upload Your Files (multiple files allowed)</label>
+    <input type="file" id="stuFiles" multiple />
+
+    <div class="row-actions">
+      <button id="btnStudentDone" class="lg success" style="width:100%;" onclick="submitAsStudent()">Submit &amp; Done</button>
+    </div>
+    <div id="studentResult" style="margin-top:12px;"></div>
+  </div>
+</div>
+
+<script>
+let currentExamId = null;
+let currentQuestions = [];
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || data.detail || JSON.stringify(data));
+  return data;
+}
+
+function setBanner(elId, type, msg) {
+  const el = document.getElementById(elId);
+  if (!msg) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="banner ${type}">${msg}</div>`;
+}
+
+function setRole(role) {
+  document.getElementById('teacherView').style.display = role === 'teacher' ? 'grid' : 'none';
+  document.getElementById('studentView').style.display = role === 'student' ? 'block' : 'none';
+  document.getElementById('btnRoleTeacher').classList.toggle('active', role === 'teacher');
+  document.getElementById('btnRoleStudent').classList.toggle('active', role === 'student');
+  if (role === 'student') loadStudentExamOptions();
+}
+
+async function init() {
+  try {
+    const h = await api('/health');
+    const pill = document.getElementById('healthPill');
+    const ready = h.moss_script_present && h.perl_available;
+    pill.textContent = ready ? 'Stanford MOSS Ready' : 'MOSS Config Missing';
+    pill.className = 'pill ' + (ready ? 'ok' : 'warn');
+  } catch (e) { console.error(e); }
+  await loadExams();
+}
+
+async function loadExams() {
+  const exams = await api('/api/v1/examinations');
+  const el = document.getElementById('examList');
+  el.innerHTML = exams.map(ex => `
+    <div class="exam-item ${ex.id === currentExamId ? 'active' : ''}" onclick="selectExam('${ex.id}')">
+      <div style="font-weight:700;">${escapeHtml(ex.title)}</div>
+      <div class="sub">${ex.status} · ${ex.submission_count} submissions</div>
+    </div>`).join('') || '<div class="sub">No exams created yet.</div>';
+}
+
+async function loadStudentExamOptions() {
+  const exams = await api('/api/v1/examinations');
+  const sel = document.getElementById('stuExamSelect');
+  sel.innerHTML = exams.map(ex => `<option value="${ex.id}" ${ex.id === currentExamId ? 'selected' : ''}>${escapeHtml(ex.title)} (${ex.status})</option>`).join('') || '<option value="">No exams available</option>';
+}
+
+async function createExam() {
+  const title = document.getElementById('newExamTitle').value.trim();
+  if (!title) return alert('Please enter an exam title');
+  const langs = document.getElementById('newExamLangs').value.split(',').map(s => s.trim()).filter(Boolean);
+  const ex = await api('/api/v1/examinations', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ title, supported_languages: langs })
+  });
+  document.getElementById('newExamTitle').value = '';
+  await loadExams();
+  await selectExam(ex.id);
+}
+
+async function selectExam(id) {
+  currentExamId = id;
+  document.getElementById('noExamBox').style.display = 'none';
+  document.getElementById('teacherWorkspace').style.display = 'block';
+  setBanner('teacherFeedback', '', '');
+  await loadExams();
+  await refreshTeacherExam();
+}
+
+async function refreshTeacherExam() {
+  if (!currentExamId) return;
+  const ex = await api(`/api/v1/examinations/${currentExamId}`);
+  document.getElementById('tExamTitle').textContent = ex.title;
+  document.getElementById('tExamMeta').textContent = `Languages: ${(ex.supported_languages||[]).join(', ') || 'Auto'} · Questions: ${ex.question_count} · Students: ${ex.participant_count}`;
+  const statusPill = document.getElementById('tExamStatusPill');
+  statusPill.textContent = ex.status;
+  statusPill.className = 'pill ' + (ex.status === 'COMPLETED' ? 'ok' : (ex.status === 'FAILED' || ex.status === 'COMPLETED_WITH_ERRORS' ? 'danger' : 'warn'));
+
+  currentQuestions = ex.questions || [];
+  renderQuestionsBox();
+
+  const [participants, submissions, report] = await Promise.all([
+    api(`/api/v1/examinations/${currentExamId}/participants`),
+    api(`/api/v1/examinations/${currentExamId}/submissions`),
+    api(`/api/v1/examinations/${currentExamId}/detection/report`),
+  ]);
+
+  renderSubmissionsTable(participants, submissions);
+  renderFinalReport(report);
+  renderAdvancedDetails(report, submissions);
+}
+
+function renderQuestionsBox() {
+  const box = document.getElementById('questionsBox');
+  if (!currentQuestions.length) {
+    box.innerHTML = '<div class="sub">No questions extracted yet. Upload an exam paper above or click "Open Exam Without Paper".</div>';
+    return;
+  }
+  const hasDraft = currentQuestions.some(q => q.verification_status === 'DRAFT_EXTRACTED');
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <strong>Extracted Questions (${currentQuestions.length})</strong>
+      ${hasDraft ? `<button class="success" onclick="confirmQuestions()">Confirm Questions &amp; Open Exam</button>` : `<span class="pill ok">Questions Confirmed</span>`}
+    </div>
+    <table><thead><tr><th>Q#</th><th>Title</th><th>Language</th><th>Status</th></tr></thead>
+    <tbody>${currentQuestions.map(q => `<tr><td>${escapeHtml(q.question_number)}</td><td>${escapeHtml(q.title)}</td><td>${escapeHtml(q.expected_language || 'auto')}</td><td><span class="pill">${q.verification_status}</span></td></tr>`).join('')}</tbody></table>`;
+}
+
+async function uploadExamPaper() {
+  const f = document.getElementById('paperFile').files[0];
+  if (!f) return setBanner('teacherFeedback', 'warn', 'Please select a .docx or .pdf file first.');
+  try {
+    setBanner('teacherFeedback', 'info', 'Extracting questions from exam paper...');
+    const fd = new FormData(); fd.append('file', f);
+    const res = await api(`/api/v1/examinations/${currentExamId}/paper`, { method: 'POST', body: fd });
+    const warnText = (res.warnings || []).length ? ` Warnings: ${res.warnings.join('; ')}` : '';
+    setBanner('teacherFeedback', 'ok', `Extracted ${res.questions.length} question(s). Click "Confirm Questions & Open Exam" below.${warnText}`);
+    await refreshTeacherExam();
+  } catch (e) { setBanner('teacherFeedback', 'err', e.message); }
+}
+
+async function confirmQuestions() {
+  try {
+    await api(`/api/v1/examinations/${currentExamId}/questions/confirm`, {
+      method: 'PUT', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({
+        activate_exam: true,
+        questions: currentQuestions.map((q, idx) => ({
+          id: q.id, question_number: q.question_number, title: q.title,
+          prompt_text: q.prompt_text, order_index: idx + 1,
+          is_programming: q.is_programming, expected_language: q.expected_language
+        }))
+      })
+    });
+    setBanner('teacherFeedback', 'ok', 'Questions confirmed! Exam is now OPEN for students in the Student Portal.');
+    await refreshTeacherExam();
+  } catch (e) { setBanner('teacherFeedback', 'err', e.message); }
+}
+
+async function openExamDirectly() {
+  try {
+    await api(`/api/v1/examinations/${currentExamId}`, {
+      method: 'PATCH', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ status: 'ACTIVE' })
+    });
+    setBanner('teacherFeedback', 'ok', 'Exam is now ACTIVE. Students can submit their solutions in the Student Portal.');
+    await refreshTeacherExam();
+  } catch (e) { setBanner('teacherFeedback', 'err', e.message); }
+}
+
+async function uploadStarterCode() {
+  const f = document.getElementById('baseFile').files[0];
+  if (!f) return setBanner('teacherFeedback', 'warn', 'Select a starter/base code file first.');
+  try {
+    const fd = new FormData(); fd.append('file', f);
+    await api(`/api/v1/examinations/${currentExamId}/base-files`, { method: 'POST', body: fd });
+    setBanner('teacherFeedback', 'ok', `Starter code "${escapeHtml(f.name)}" added (will be excluded by MOSS).`);
+  } catch (e) { setBanner('teacherFeedback', 'err', e.message); }
+}
+
+function renderSubmissionsTable(participants, submissions) {
+  const stuMap = Object.fromEntries(participants.map(p => [p.id, p]));
+  document.getElementById('subCount').textContent = submissions.length;
+  const el = document.getElementById('studentSubmissionsTable');
+  if (!submissions.length) {
+    el.innerHTML = '<div class="sub">No student submissions yet. Switch to <strong>Student Portal</strong> to submit.</div>';
+    return;
+  }
+  el.innerHTML = `<table>
+    <thead><tr><th>Student Name</th><th>Student ID</th><th>Versions</th><th>Status</th><th>Submitted At</th></tr></thead>
+    <tbody>${submissions.map(s => {
+      const stu = stuMap[s.student_id] || {};
+      const latest = s.versions[s.versions.length - 1] || {};
+      return `<tr>
+        <td><strong>${escapeHtml(stu.full_name || s.student_id)}</strong></td>
+        <td>${escapeHtml(stu.student_identifier || '-')}</td>
+        <td>v${s.latest_version_number}</td>
+        <td><span class="pill ${latest.processing_status === 'PROCESSED' ? 'ok' : 'warn'}">${latest.processing_status || '-'}</span></td>
+        <td class="sub">${latest.uploaded_at ? new Date(latest.uploaded_at).toLocaleString() : '-'}</td>
+      </tr>`;
+    }).join('')}</tbody></table>`;
+}
+
+async function closeExamAndDetect() {
+  const btn = document.getElementById('btnRunMoss');
+  btn.disabled = true;
+  btn.textContent = 'Running Stanford MOSS... please wait';
+  setBanner('teacherFeedback', 'info', 'Submitting eligible source files to Stanford MOSS and retrieving comparison reports...');
+  try {
+    const job = await api(`/api/v1/examinations/${currentExamId}/close?force_new_run=true`, { method: 'POST' });
+    if (job.status === 'FAILED') {
+      setBanner('teacherFeedback', 'err', `Detection failed: ${escapeHtml(job.error_details || 'Unknown MOSS error')}`);
+    } else if (job.error_details) {
+      setBanner('teacherFeedback', 'warn', `Detection completed with warnings: ${escapeHtml(job.error_details)}`);
+    } else {
+      setBanner('teacherFeedback', 'ok', 'MOSS detection completed! Final cheating detection report is ready below.');
+    }
+    await loadExams();
+    await refreshTeacherExam();
+  } catch (e) {
+    setBanner('teacherFeedback', 'err', `Detection error: ${escapeHtml(e.message)}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Close Exam & Start MOSS Detection';
+  }
+}
+
+function renderFinalReport(report) {
+  const el = document.getElementById('reportContainer');
+  const dlBox = document.getElementById('downloadButtons');
+  if (report.latest_job && report.latest_job.status === 'FAILED' && !report.pair_comparisons.length) {
+    dlBox.style.display = 'none';
+    el.innerHTML = `<div class="banner err"><strong>Detection Error:</strong> ${escapeHtml(report.latest_job.error_details || 'MOSS run failed.')}</div>`;
+    return;
+  }
+  if (!report.student_summaries.length) {
+    dlBox.style.display = 'none';
+    el.innerHTML = '<div class="sub">No finalized student submissions to report yet.</div>';
+    return;
+  }
+
+  dlBox.style.display = 'flex';
+  document.getElementById('dlPdf').href = `/api/v1/examinations/${currentExamId}/detection/report/download?format=pdf`;
+  document.getElementById('dlDocx').href = `/api/v1/examinations/${currentExamId}/detection/report/download?format=docx`;
+  document.getElementById('dlHtml').href = `/api/v1/examinations/${currentExamId}/detection/report/download?format=html`;
+
+  const disclaimer = `<div class="banner info">${escapeHtml(report.disclaimer)}</div>`;
+
+  // 1. Per-student cheating detection percentage report
+  const studentRows = report.student_summaries.map(stu => {
+    const pct = stu.highest_similarity_pct;
+    const pctClass = pct >= 50 ? 'danger' : (pct >= 20 ? 'warn' : 'ok');
+    const peersHtml = stu.matches.length
+      ? stu.matches.map(m => `
+          <div style="margin-bottom:6px;">
+            <strong>${escapeHtml(m.other_student_name)}</strong> (${escapeHtml(m.other_student_identifier)}):
+            <span class="pill">${m.this_student_pct}% of ${escapeHtml(stu.full_name)} / ${m.other_student_pct}% of ${escapeHtml(m.other_student_name)}</span>
+            <span class="sub">(${m.lines_matched} lines)</span>
+            <button class="secondary" style="padding:3px 8px;font-size:12px;margin-left:6px;" onclick="loadComparisonEvidence('${m.pair_comparison_id}')">Inspect Code</button>
+          </div>`).join('')
+      : '<span class="pill ok">0% – No suspicious match reported by MOSS</span>';
+
+    return `<tr>
+      <td><strong>${escapeHtml(stu.full_name)}</strong><div class="sub">${escapeHtml(stu.student_identifier)}</div></td>
+      <td><span class="pill ${pctClass} pct-big">${pct}%</span></td>
+      <td>${peersHtml}</td>
+    </tr>`;
+  }).join('');
+
+  // 2. Pairwise reasoning cards
+  const reasoningHtml = (report.pair_comparisons || []).map((p, idx) => `
+    <div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-top:10px;background:#f8fafc;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <strong>Pair #${idx + 1}: ${escapeHtml(p.student_a.name)} vs ${escapeHtml(p.student_b.name)}</strong>
+        <span class="pill">${escapeHtml(p.review_status)}${p.final_decision ? ' · ' + escapeHtml(p.final_decision) : ''}</span>
+      </div>
+      <ul style="margin:6px 0 6px 18px;font-size:13px;">${(p.reasoning || []).map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul>
+      <button class="secondary" style="padding:4px 10px;font-size:12px;" onclick="loadComparisonEvidence('${p.pair_comparison_id}')">Inspect Side-by-Side Code &amp; Record Decision</button>
+    </div>`).join('');
+
+  // 3. Links to MOSS reports
+  const mossLinks = report.moss_runs.filter(r => r.moss_report_url).map(r => `
+    <span style="margin-right:14px;">
+      <strong>${r.mode}${r.question_number ? ' Q'+r.question_number : ''} (${r.moss_language}):</strong>
+      <a href="${r.moss_report_url}" target="_blank">Stanford MOSS</a>
+      ${r.archived_report_path ? ` · <a href="${r.archived_report_path}" target="_blank">Archived Copy</a>` : ''}
+    </span>`).join('');
+
+  el.innerHTML = `
+    ${disclaimer}
+    ${mossLinks ? `<div style="margin:10px 0;font-size:13px;">${mossLinks}</div>` : ''}
+    <table>
+      <thead><tr><th>Student</th><th>Highest MOSS Similarity %</th><th>Comparison Against Other Students</th></tr></thead>
+      <tbody>${studentRows}</tbody>
+    </table>
+    ${reasoningHtml ? `<h4 style="margin:16px 0 4px;">Why These Matches Were Flagged (Evidence &amp; Reasoning)</h4>${reasoningHtml}` : ''}
+    <div id="evidenceModalArea" style="margin-top:16px;"></div>`;
+}
+
+async function loadComparisonEvidence(pairId) {
+  const area = document.getElementById('evidenceModalArea');
+  area.innerHTML = '<div class="banner info">Loading matched code evidence...</div>';
+  const ev = await api(`/api/v1/examinations/${currentExamId}/detection/comparisons/${pairId}`);
+  const blocksHtml = ev.evidence_blocks.map(b => `
+    <div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-top:10px;">
+      <div class="sub"><strong>${b.mode}</strong> (${b.moss_language}) · Matched Lines: ${b.matched_lines_count} ${b.cross_question_match ? '<span class="pill warn">Cross-Question Match</span>' : ''}</div>
+      <div class="grid-2">
+        <div>
+          <strong>${escapeHtml(ev.student_a.full_name)}</strong> (${escapeHtml(b.original_path_a)}, Lines ${b.line_start_a}-${b.line_end_a})
+          <pre class="code">${escapeHtml(b.snippet_a || '')}</pre>
+        </div>
+        <div>
+          <strong>${escapeHtml(ev.student_b.full_name)}</strong> (${escapeHtml(b.original_path_b)}, Lines ${b.line_start_b}-${b.line_end_b})
+          <pre class="code">${escapeHtml(b.snippet_b || '')}</pre>
+        </div>
+      </div>
+    </div>`).join('');
+
+  area.innerHTML = `
+    <div class="card" style="background:#f8fafc;">
+      <h3>Evidence: ${escapeHtml(ev.student_a.full_name)} vs ${escapeHtml(ev.student_b.full_name)}</h3>
+      <div class="sub">${escapeHtml(ev.summary_notes || '')}</div>
+      ${blocksHtml || '<div class="sub">No snippet blocks available.</div>'}
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+        <h4>Teacher Review Decision</h4>
+        <div class="grid-2">
+          <div>
+            <label>Reviewer Name / ID</label>
+            <input id="revActor" value="${escapeHtml(ev.review?.reviewer_id || 'teacher')}" />
+          </div>
+          <div>
+            <label>Final Decision</label>
+            <select id="revDecision">
+              <option value="NO_ACTION_SIMILARITY_EXPLAINED">No Misconduct – Similarity Explained</option>
+              <option value="NEEDS_VIVA_FOLLOWUP">Needs Student Viva / Follow-up</option>
+              <option value="CONFIRMED_ACADEMIC_MISCONDUCT">Confirmed Academic Misconduct</option>
+            </select>
+          </div>
+        </div>
+        <label>Notes</label>
+        <textarea id="revNotes" rows="2">${escapeHtml(ev.review?.teacher_notes || '')}</textarea>
+        <div class="row-actions">
+          <button class="success" onclick="saveTeacherDecision('${pairId}')">Save Teacher Decision</button>
+          <span class="sub">Current status: <strong>${ev.review?.status || 'PENDING'}</strong> ${ev.review?.final_decision ? '· ' + ev.review.final_decision : ''}</span>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function saveTeacherDecision(pairId) {
+  await api(`/api/v1/examinations/${currentExamId}/reviews/${pairId}/decision`, {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({
+      reviewer_id: document.getElementById('revActor').value || 'teacher',
+      final_decision: document.getElementById('revDecision').value,
+      teacher_notes: document.getElementById('revNotes').value
+    })
+  });
+  setBanner('teacherFeedback', 'ok', 'Teacher review decision saved to audit history.');
+  await refreshTeacherExam();
+}
+
+function renderAdvancedDetails(report, submissions) {
+  const errs = report.errors || [];
+  const runs = report.moss_runs || [];
+  document.getElementById('advancedDetails').innerHTML = `
+    <div class="sub"><strong>MOSS Runs (${runs.length}):</strong> ${runs.map(r => `${r.mode} (${r.moss_language}): ${r.status}${r.error_message ? ' - ' + escapeHtml(r.error_message) : ''}`).join(' | ') || 'None'}</div>
+    <div class="sub" style="margin-top:6px;"><strong>Errors (${errs.length}):</strong> ${errs.map(e => `[${e.stage}] ${escapeHtml(e.message)}`).join(' | ') || 'None'}</div>
+    <div class="row-actions">
+      ${submissions.map(s => {
+        const v = s.versions[s.versions.length - 1];
+        return v ? `<button class="secondary" onclick="showManifest('${s.id}','${v.id}')">Manifest: ${escapeHtml(s.id.slice(0,12))}</button>` : '';
+      }).join('')}
+    </div>
+    <div id="manifestBox" style="margin-top:10px;"></div>`;
+}
+
+async function showManifest(subId, verId) {
+  const man = await api(`/api/v1/examinations/${currentExamId}/submissions/${subId}/versions/${verId}/manifest`);
+  document.getElementById('manifestBox').innerHTML = `<pre class="code">${escapeHtml(JSON.stringify(man, null, 2))}</pre>`;
+}
+
+// ==================== STUDENT PORTAL ACTIONS ====================
+async function submitAsStudent() {
+  const examId = document.getElementById('stuExamSelect').value;
+  const fullName = document.getElementById('stuFullName').value.trim();
+  const rollNo = document.getElementById('stuRollNo').value.trim();
+  const files = document.getElementById('stuFiles').files;
+
+  if (!examId) return setBanner('studentResult', 'warn', 'Please select an exam.');
+  if (!fullName || !rollNo) return setBanner('studentResult', 'warn', 'Please enter both your Full Name and Student ID.');
+  if (!files.length) return setBanner('studentResult', 'warn', 'Please select at least one file to submit.');
+
+  const btn = document.getElementById('btnStudentDone');
+  btn.disabled = true;
+  btn.textContent = 'Submitting...';
+  try {
+    // 1. Auto-register/enroll student in exam
+    const parts = await api(`/api/v1/examinations/${examId}/participants`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ participants: [{ student_identifier: rollNo, full_name: fullName }] })
+    });
+    const student = parts.find(p => p.student_identifier === rollNo) || parts[parts.length - 1];
+
+    // 2. Upload submission files
+    const fd = new FormData();
+    fd.append('student_id', student.id);
+    for (const f of files) fd.append('files', f);
+    const res = await api(`/api/v1/examinations/${examId}/submissions`, { method: 'POST', body: fd });
+
+    setBanner('studentResult', 'ok',
+      `<strong>Done! Submission received for ${escapeHtml(fullName)} (${escapeHtml(rollNo)}).</strong><br/>` +
+      `Version v${res.version.version_number} · Code files/blocks extracted: ${res.manifest_summary.moss_eligible_code_blocks}.`
+    );
+    document.getElementById('stuFullName').value = '';
+    document.getElementById('stuRollNo').value = '';
+    document.getElementById('stuFiles').value = '';
+    if (examId === currentExamId) await refreshTeacherExam();
+  } catch (e) {
+    setBanner('studentResult', 'err', `Submission failed: ${escapeHtml(e.message)}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Submit & Done';
+  }
+}
+
+function escapeHtml(str) {
+  return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+init();
+</script>
+</body>
+</html>

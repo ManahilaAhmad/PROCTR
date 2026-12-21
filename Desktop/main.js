@@ -1,10 +1,16 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, safeStorage, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, safeStorage, Tray, Menu, nativeImage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { SubmissionQueue } = require('./submissionQueue');
 const { requestJson } = require('./apiClient');
-const API_BASE = (process.env.PROCTR_API_BASE || 'http://127.0.0.1:5000/api').replace(/\/$/, '');
+const { encryptBodyForBackend, createDownloadKey } = require('./transportCrypto');
+const { installNodeTrust, installChromiumTrust } = require('./certTrust');
+const API_BASE = (process.env.PROCTR_API_BASE || 'https://127.0.0.1:5000/api').replace(/\/$/, '');
+// Trust the lab's PROCTR certificate authority for HTTPS to the backend.
+if (!installNodeTrust() && API_BASE.startsWith('https:')) {
+  console.warn('[PROCTR] config/proctr-ca.crt is missing: run "npm run make-cert" in the backend and copy the file here.');
+}
 const http = require('http');
 const https = require('https');
 const AdmZip = require('adm-zip');
@@ -241,9 +247,15 @@ function ensureRootExamsDirectory() {
 }
 
 app.whenReady().then(() => {
+  installChromiumTrust(session.defaultSession);
   ensureRootExamsDirectory();
   submissionQueue = new SubmissionQueue({
-    directory: path.join(app.getPath('userData'), 'submission-backups'), request: requestJson,
+    directory: path.join(app.getPath('userData'), 'submission-backups'),
+    // Submissions are encrypted to the pinned backend key just before sending; the local
+    // backup stays as saved so its integrity fingerprint still matches.
+    request: (url, options = {}) => requestJson(url, options.body !== undefined && new URL(url).pathname.endsWith('/submission/upload')
+      ? { ...options, body: encryptBodyForBackend(options.body) }
+      : options),
     encodeToken: token => {
       if (!token) return null;
       if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure credential storage is unavailable. Contact the invigilator.');
@@ -321,9 +333,10 @@ function postJson(urlString, bodyObj, sessionToken = null) {
     try {
       const url = new URL(urlString);
       const body = Buffer.from(JSON.stringify(bodyObj), 'utf-8');
-      const req = http.request({
+      const secure = url.protocol === 'https:';
+      const req = (secure ? https : http).request({
         hostname: url.hostname,
-        port: url.port || 80,
+        port: url.port || (secure ? 443 : 80),
         path: url.pathname + url.search,
         method: 'POST',
         headers: {
@@ -362,6 +375,63 @@ function requireExamWorkspace(candidatePath) {
     throw new Error('The requested path is outside the PROCTR exam workspace.');
   }
   return resolved;
+}
+
+// Exam files stored encrypted are served by the backend at /api/files/<link>. They are
+// fetched here encrypted to a one-time key and checked against the pinned backend key.
+function isBackendFileUrl(urlString) {
+  try {
+    const url = new URL(urlString);
+    return url.origin === new URL(API_BASE).origin && url.pathname.startsWith('/api/files/');
+  } catch {
+    return false;
+  }
+}
+
+function sessionTokenFor(sender) {
+  const user = signedInUsers.get(sender?.id);
+  if (user?.sessionToken || user?.accessToken) return user.sessionToken || user.accessToken;
+  try {
+    if (safeStorage.isEncryptionAvailable() && fs.existsSync(sessionTokenPath())) return safeStorage.decryptString(fs.readFileSync(sessionTokenPath()));
+  } catch {}
+  return null;
+}
+
+function downloadBackendFile(urlString, sessionToken) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlString);
+    const key = createDownloadKey();
+    const request = (url.protocol === 'https:' ? https : http).get(url, {
+      timeout: 60000,
+      headers: { 'X-PROCTR-Transport-Key': key.publicKey, ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}) },
+    }, response => {
+      const chunks = [];
+      let total = 0;
+      response.on('data', chunk => {
+        total += chunk.length;
+        // 50 MB file, base64-encoded inside JSON
+        if (total > 72 * 1024 * 1024) request.destroy(new Error('Exam material exceeds the 50 MB download limit.'));
+        else chunks.push(chunk);
+      });
+      response.on('end', () => {
+        let body;
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reject(new Error(`Exam-material download failed (HTTP ${response.statusCode}).`)); }
+        if (response.statusCode < 200 || response.statusCode >= 300 || !body.encrypted) {
+          return reject(new Error(body.message || `Exam-material download failed (HTTP ${response.statusCode}).`));
+        }
+        try { resolve({ buffer: key.open(body.encrypted), filename: body.filename || null }); }
+        catch (error) { reject(error); }
+      });
+    });
+    request.on('timeout', () => request.destroy(new Error('Exam-material download timed out.')));
+    request.on('error', reject);
+  });
+}
+
+/** Downloads an exam file: encrypted from the backend, or from an approved HTTPS cloud URL. */
+async function fetchExamFile(sender, urlString) {
+  if (isBackendFileUrl(urlString)) return downloadBackendFile(urlString, sessionTokenFor(sender));
+  return { buffer: await downloadBuffer(urlString), filename: null };
 }
 
 function downloadBuffer(urlString, redirectsLeft = 5) {
@@ -609,8 +679,10 @@ ipcMain.handle('install-starter-code', async (event, { workspacePath, fileUrl, o
     if (!workspacePath || !fileUrl) return { status: 'error', message: 'Starter-code location is missing.' };
     const starterRoot = path.resolve(requireExamWorkspace(workspacePath), 'starter_code');
     fs.mkdirSync(starterRoot, { recursive: true });
-    const buffer = await downloadBuffer(fileUrl);
-    const requestedName = path.basename(originalName || new URL(fileUrl).pathname || 'starter_code');
+    const { buffer, filename } = await fetchExamFile(event.sender, fileUrl);
+    let requestedName = path.basename(originalName || filename || new URL(fileUrl).pathname || 'starter_code');
+    // Keep the real extension (e.g. .zip) when the display name lacks one.
+    if (filename && !path.extname(requestedName) && path.extname(filename)) requestedName += path.extname(filename);
 
     if (requestedName.toLowerCase().endsWith('.zip')) {
       const archive = new AdmZip(buffer);
@@ -644,9 +716,9 @@ ipcMain.handle('install-starter-code', async (event, { workspacePath, fileUrl, o
 // Renderer PDF fetches can be blocked by a restrictive CSP or institutional
 // browser policy. Keep the same trusted Cloudinary-only rule as starter code
 // and return the bytes to the renderer for its read-only document viewer.
-ipcMain.handle('download-exam-paper', async (_event, fileUrl) => {
+ipcMain.handle('download-exam-paper', async (event, fileUrl) => {
   try {
-    const buffer = await downloadBuffer(fileUrl);
+    const { buffer } = await fetchExamFile(event.sender, fileUrl);
     return { status: 'success', contentBase64: buffer.toString('base64') };
   } catch (error) {
     console.error('[ExamPaper] Download failed:', error.message);
@@ -657,13 +729,14 @@ ipcMain.handle('download-exam-paper', async (_event, fileUrl) => {
 // Save the released paper inside the local exam workspace as well as trying
 // to preview it. This gives every student a reliable, offline local copy even
 // where Chromium cannot display a Word/PDF file in its embedded frame.
-ipcMain.handle('install-exam-paper', async (_event, { workspacePath, fileUrl, originalName }) => {
+ipcMain.handle('install-exam-paper', async (event, { workspacePath, fileUrl, originalName }) => {
   try {
     if (!workspacePath || !fileUrl) return { status: 'error', message: 'Question-paper location is missing.' };
     const paperRoot = path.resolve(requireExamWorkspace(workspacePath), 'QuestionPaper');
     fs.mkdirSync(paperRoot, { recursive: true });
-    const buffer = await downloadBuffer(fileUrl);
-    const requestedName = path.basename(originalName || new URL(fileUrl).pathname || 'question-paper');
+    const { buffer, filename } = await fetchExamFile(event.sender, fileUrl);
+    let requestedName = path.basename(originalName || filename || new URL(fileUrl).pathname || 'question-paper');
+    if (filename && !path.extname(requestedName) && path.extname(filename)) requestedName += path.extname(filename);
     const safeName = requestedName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'question-paper';
     const paperPath = path.join(paperRoot, safeName);
     fs.writeFileSync(paperPath, buffer);

@@ -24,11 +24,46 @@ export function verifyRequestOrigin(allowedOrigins) {
     if (hasBearerToken || !hasSessionCookie) return next();
 
     const origin = req.get?.('origin');
-    if (origin && allowed.has(origin)) return next();
+    if ((origin && allowed.has(origin)) || isSameOrigin(req) || isSameHostWebsite(req)) return next();
 
     auditSecurityEvent(req, { eventType: 'CSRF_ORIGIN_DENIED', outcome: 'DENIED' }).catch(() => {});
     return res.status(403).json({ status: 'error', message: 'This request did not come from an approved application origin.' });
   };
+}
+
+/** Paths that belong to the served website rather than the API. */
+export function isWebsitePath(requestPath) {
+  return !/^\/(api|uploads|socket\.io)(\/|$)/.test(String(requestPath || ''));
+}
+
+/** A browser request from a page this backend served itself (same scheme, host and port). */
+export function isSameOrigin(req) {
+  const origin = req.get?.('origin');
+  if (!origin || origin === 'null') return false;
+  try {
+    const url = new URL(origin);
+    return url.host === req.get('host') && url.protocol === `${req.protocol}:`;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The PROCTR website opened from the same machine address as this backend, on the website's
+ * port (5173 by default, WEBSITE_PORTS to change). Lets the website work at whatever address
+ * the lab uses (localhost, the PC name, any of its IPs) without listing each one.
+ */
+export function isSameHostWebsite(req) {
+  const origin = req.get?.('origin');
+  if (!origin || origin === 'null') return false;
+  try {
+    const url = new URL(origin);
+    const backendHost = new URL(`${req.protocol}://${req.get('host')}`).hostname;
+    const ports = String(process.env.WEBSITE_PORTS || '5173').split(',').map(port => port.trim());
+    return url.hostname === backendHost && ports.includes(url.port) && url.protocol === `${req.protocol}:`;
+  } catch {
+    return false;
+  }
 }
 
 export function securityHeaders(req, res, next) {
@@ -41,14 +76,32 @@ export function securityHeaders(req, res, next) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
-  res.setHeader('Content-Security-Policy', [
-    "default-src 'none'",
-    "base-uri 'none'",
-    "frame-ancestors 'none'",
-    "form-action 'self'",
-    `connect-src ${connectSources.join(' ')}`,
-  ].join('; '));
-  res.setHeader('Cache-Control', req.path.startsWith('/api/auth') ? 'no-store' : 'private, no-cache');
+  if (isWebsitePath(req.path)) {
+    // Pages of the website this backend serves (website/dist): its own scripts only.
+    res.setHeader('Content-Security-Policy', [
+      "default-src 'self'",
+      "base-uri 'self'",
+      "object-src 'none'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https:",
+      `connect-src 'self' https: wss:${connectSources.length > 1 ? ` ${connectSources.slice(1).join(' ')}` : ''}`,
+      "frame-src 'self' blob:",
+      "frame-ancestors 'none'",
+      "form-action 'self'",
+    ].join('; '));
+    // Built assets have content hashes in their names, so they can be cached; pages cannot.
+    res.setHeader('Cache-Control', req.path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+  } else {
+    res.setHeader('Content-Security-Policy', [
+      "default-src 'none'",
+      "base-uri 'none'",
+      "frame-ancestors 'none'",
+      "form-action 'self'",
+      `connect-src ${connectSources.join(' ')}`,
+    ].join('; '));
+    res.setHeader('Cache-Control', req.path.startsWith('/api/auth') ? 'no-store' : 'private, no-cache');
+  }
 
   if (process.env.NODE_ENV === 'production') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
+import { encryptFile, decryptFile } from './fileCrypto.js';
 
 const supabaseUrl = (process.env.SUPABASE_URL || '').trim().replace(/\/$/, '');
 const supabaseSecret = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
@@ -9,7 +10,16 @@ const buckets = Object.freeze({
   exam: process.env.SUPABASE_EXAM_BUCKET || 'proctr-exam-assets',
   submissions: process.env.SUPABASE_SUBMISSIONS_BUCKET || 'proctr-submissions',
   profiles: process.env.SUPABASE_PROFILE_BUCKET || 'proctr-profile-pictures',
+  logs: process.env.SUPABASE_LOGS_BUCKET || 'proctr-logs',
 });
+
+// Exam papers, submissions and logs are encrypted before upload (see fileCrypto.js).
+// Profile pictures are not sensitive and keep using Supabase signed URLs.
+const ENCRYPTED_BUCKETS = new Set([buckets.exam, buckets.submissions, buckets.logs]);
+
+export function isEncryptedBucket(bucket) {
+  return ENCRYPTED_BUCKETS.has(bucket);
+}
 
 const client = isSupabaseStorageConfigured
   ? createClient(supabaseUrl, supabaseSecret, { auth: { persistSession: false, autoRefreshToken: false } })
@@ -45,6 +55,18 @@ function requireClient() {
 }
 
 export async function uploadStorageObject({ bucket, objectPath, buffer, contentType = 'application/octet-stream', upsert = false }) {
+  if (!Buffer.isBuffer(buffer)) throw storageError('Invalid Supabase Storage upload.', 400);
+  const encrypted = isEncryptedBucket(bucket);
+  return uploadRawStorageObject({
+    bucket, objectPath, upsert,
+    buffer: encrypted ? encryptFile(buffer) : buffer,
+    // Encrypted objects are opaque; the real type is restored when they are served.
+    contentType: encrypted ? 'application/octet-stream' : contentType,
+  });
+}
+
+/** Uploads bytes exactly as given (no encryption). Used by uploadStorageObject and migrations. */
+export async function uploadRawStorageObject({ bucket, objectPath, buffer, contentType = 'application/octet-stream', upsert = false }) {
   const storage = requireClient();
   if (!Object.values(buckets).includes(bucket) || !Buffer.isBuffer(buffer)) throw storageError('Invalid Supabase Storage upload.', 400);
   const { error } = await storage.storage.from(bucket).upload(objectPath, buffer, {
@@ -70,7 +92,13 @@ export async function signedStorageUrl(value, expiresIn = 300, download = false)
   return data.signedUrl;
 }
 
+/** Reads and decrypts a stored file (older unencrypted files are returned as stored). */
 export async function readStorageObject(value) {
+  return decryptFile(await readRawStorageObject(value));
+}
+
+/** Reads the stored bytes without decrypting. */
+export async function readRawStorageObject(value) {
   const storage = requireClient();
   const location = parseStorageUri(value);
   if (!location) throw storageError('Invalid Supabase Storage location.');
@@ -87,3 +115,17 @@ export async function deleteStorageObject(value) {
   if (error) throw storageError('Unable to delete a file from Supabase Storage.');
 }
 
+
+/** Creates any missing PROCTR bucket as a private bucket. Safe to call on every start. */
+export async function ensureStorageBuckets() {
+  if (!client) return;
+  const { data, error } = await client.storage.listBuckets();
+  if (error) throw storageError('Unable to list Supabase Storage buckets.');
+  const existing = new Set((data || []).map(bucket => bucket.name));
+  for (const bucket of Object.values(buckets)) {
+    if (existing.has(bucket)) continue;
+    const { error: createError } = await client.storage.createBucket(bucket, { public: false });
+    if (createError) throw storageError(`Unable to create Supabase Storage bucket "${bucket}".`);
+    console.log(`[Storage] Created private Supabase bucket ${bucket}`);
+  }
+}

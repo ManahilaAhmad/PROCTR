@@ -1,13 +1,33 @@
 /**
  * app.js — Main Application Entry Point (Renderer Process)
- * Connected to Express.js Backend (http://localhost:5000/api) & Neon PostgreSQL
+ * Connected to Express.js Backend (https://localhost:5000/api) & Neon PostgreSQL
  */
 
 // Electron supplies a LAN backend address when PROCTR_API_BASE is set by the
 // network launcher.  Normal `npm start` remains deliberately local for
 // development, demonstrations, and single-laptop testing.
-const API_BASE = window.proctrAPI?.apiBase || 'http://127.0.0.1:5000/api';
-const SOCKET_BASE = API_BASE.replace(/\/api\/?$/, ''); // http://localhost:5000
+const API_BASE = window.proctrAPI?.apiBase || 'https://127.0.0.1:5000/api';
+const SOCKET_BASE = API_BASE.replace(/\/api\/?$/, ''); // https://localhost:5000
+
+// Double-click protection: a second click on the same button, or a second submit of the
+// same form, within 400 ms of the first is ignored before any handler runs.
+(() => {
+  const REPEAT_MS = 400;
+  const last = new WeakMap();
+  const tooSoon = element => {
+    const now = Date.now();
+    const previous = last.get(element) || 0;
+    last.set(element, now);
+    return now - previous < REPEAT_MS;
+  };
+  document.addEventListener('click', event => {
+    const button = event.target instanceof Element ? event.target.closest('button, [role="button"], input[type="submit"]') : null;
+    if (button && tooSoon(button)) { event.preventDefault(); event.stopImmediatePropagation(); }
+  }, true);
+  document.addEventListener('submit', event => {
+    if (event.target instanceof HTMLFormElement && tooSoon(event.target)) { event.preventDefault(); event.stopImmediatePropagation(); }
+  }, true);
+})();
 
 // Attach the signed login session to every backend request while leaving
 // downloads or other third-party URLs untouched.
@@ -1517,7 +1537,10 @@ async function loadQuestionPaperPreview(iframe, paperUrl, sessionCode, originalN
   if (!isBackend && !isCloudinary && !isSupabaseStorage) throw new Error('Question paper uses an untrusted file location.');
 
   let blob;
+  // Encrypted exam files: the main process downloads them encrypted and verifies the server signature.
+  const isEncryptedBackendFile = isBackend && parsed.pathname.startsWith('/api/files/');
   try {
+    if (isEncryptedBackendFile) throw new Error('Use the encrypted download.');
     const response = await fetch(parsed.toString());
     if (!response.ok) throw new Error(`Question paper download returned HTTP ${response.status}.`);
     blob = await response.blob();
@@ -1525,7 +1548,7 @@ async function loadQuestionPaperPreview(iframe, paperUrl, sessionCode, originalN
     // Cloudinary is already trusted above. Electron's main process uses the
     // same controlled downloader as starter-code delivery, which is useful
     // when the renderer's network policy blocks an otherwise valid PDF.
-    if ((!isCloudinary && !isSupabaseStorage) || !window.proctrAPI?.downloadExamPaper) throw fetchError;
+    if ((!isCloudinary && !isSupabaseStorage && !isEncryptedBackendFile) || !window.proctrAPI?.downloadExamPaper) throw fetchError;
     const downloaded = await window.proctrAPI.downloadExamPaper(parsed.toString());
     if (!downloaded || downloaded.status !== 'success' || !downloaded.contentBase64) {
       throw new Error(downloaded?.message || 'Question paper could not be downloaded.');

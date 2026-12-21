@@ -14,6 +14,15 @@ import {
   reopenEvaluation,
   listOwnFinalResults,
 } from '../controllers/examCheckingController.js';
+import {
+  cheatingDetectionHealth,
+  getCheatingStatus,
+  runCheatingDetection,
+  getCheatingResults,
+  getCheatingPair,
+  reviewCheatingPair,
+  downloadCheatingReport,
+} from '../controllers/cheatingDetectionController.js';
 import { requireParamExamManage } from '../middleware/examAuthorization.js';
 import { requireRole, requireSession } from '../middleware/sessionAuth.js';
 import { createRateLimiter } from '../middleware/security.js';
@@ -40,5 +49,15 @@ router.get('/exams/:examId/evaluations/:evaluationId', ...examTeacher, getEvalua
 router.post('/exams/:examId/evaluations/:evaluationId/adjust', ...examTeacher, adjustEvaluation);
 router.post('/exams/:examId/evaluations/:evaluationId/finalize', ...examTeacher, finalizeEvaluation);
 router.post('/exams/:examId/evaluations/:evaluationId/reopen', ...examTeacher, reopenEvaluation);
+
+// MOSS cheating detection (Python service in "Cheating Detection/", called only from here).
+const detectionLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, limit: 20 });
+router.get('/cheating/health', ...teacher, cheatingDetectionHealth);
+router.get('/exams/:examId/cheating/status', ...examTeacher, getCheatingStatus);
+router.post('/exams/:examId/cheating/run', ...examTeacher, detectionLimit, runCheatingDetection);
+router.get('/exams/:examId/cheating/results', ...examTeacher, getCheatingResults);
+router.get('/exams/:examId/cheating/pairs/:pairId', ...examTeacher, getCheatingPair);
+router.post('/exams/:examId/cheating/pairs/:pairId/review', ...examTeacher, reviewCheatingPair);
+router.get('/exams/:examId/cheating/report', ...examTeacher, downloadCheatingReport);
 
 export default router;

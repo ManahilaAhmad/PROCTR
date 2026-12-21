@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Secrets & MOSS official script (contains personal MOSS userid)
+.env
+.env.local
+moss
+moss.pl
+
+# Runtime data
+local_storage/
+*.db
+*.sqlite
+*.sqlite3
+logs/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

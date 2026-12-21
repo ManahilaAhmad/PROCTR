@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import PageWrap from '../components/common/PageWrap';
 import Card from '../components/common/Card';
 import Btn from '../components/common/Btn';
+import CheatingDetectionPanel from '../components/examChecking/CheatingDetectionPanel';
 import { API_BASE_URL } from '../config/apiConfig';
 import { C } from '../theme/colors';
 
@@ -503,7 +504,7 @@ function TeacherExamChecking() {
         {selectedExam && <p style={styles.muted}>
           Out of {selectedExam.total_marks} marks · {selectedExam.question_count} question(s) · {selectedExam.submission_count} submission(s) · {selectedExam.evaluated_count} checked · {selectedExam.finalized_count} released
         </p>}
-        {selectedExam && <div style={{ ...styles.row, marginTop: 8 }}>{tabButton('questions', '1. Questions & test cases')}{tabButton('submissions', `2. Check submissions (${submissions.length})`)}</div>}
+        {selectedExam && <div style={{ ...styles.row, marginTop: 8 }}>{tabButton('questions', '1. Questions & test cases')}{tabButton('submissions', `2. Check submissions (${submissions.length})`)}{tabButton('cheating', '3. Cheating detection')}</div>}
       </Card>
 
       {selectedExam && tab === 'questions' && (
@@ -560,6 +561,8 @@ function TeacherExamChecking() {
           ))}
         </Card>
       )}
+
+      {selectedExam && tab === 'cheating' && <CheatingDetectionPanel key={examId} examId={examId} />}
 
       {selected && tab === 'submissions' && (
         <EvaluationReview key={selected.evaluation_id} evaluation={selected} questions={questions} busy={busy}

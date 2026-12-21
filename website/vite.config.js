@@ -1,4 +1,6 @@
 import { defineConfig } from 'vite'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
 
@@ -17,10 +19,18 @@ const developmentSecurityHeaders = {
   'Content-Security-Policy': securityHeaders['Content-Security-Policy'].replace("script-src 'self'", "script-src 'self' 'unsafe-inline'"),
 }
 
+// Serve the website over HTTPS with the PROCTR certificate (`npm run make-cert` in backend).
+// The website then calls the backend over HTTPS too (see src/config/apiConfig.js).
+const certDir = fileURLToPath(new URL('../certs/', import.meta.url))
+const https = existsSync(`${certDir}server.crt`) && existsSync(`${certDir}server.key`)
+  ? { cert: readFileSync(`${certDir}server.crt`), key: readFileSync(`${certDir}server.key`) }
+  : undefined
+if (!https) console.warn('[PROCTR] certs/server.crt not found: the website runs on plain HTTP. Run "npm run make-cert" in backend.')
+
 // https://vite.dev/config/
 export default defineConfig({
-  server: { host: '0.0.0.0', headers: developmentSecurityHeaders },
-  preview: { headers: securityHeaders },
+  server: { host: '0.0.0.0', headers: developmentSecurityHeaders, https },
+  preview: { headers: securityHeaders, https },
   plugins: [
     react(),
     babel({ presets: [reactCompilerPreset()] })

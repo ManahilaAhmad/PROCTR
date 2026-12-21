@@ -41,13 +41,18 @@ export function getSessionCookieName() {
   return process.env.NODE_ENV === 'production' ? SESSION_COOKIE_PRODUCTION : SESSION_COOKIE_DEVELOPMENT;
 }
 
+// Secure cookies are only sent over HTTPS, so the session can never leak over plain HTTP.
+function cookieIsSecure() {
+  return process.env.NODE_ENV === 'production' || process.env.HTTPS_ENABLED === 'true';
+}
+
 export function sessionCookie(token) {
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  const secure = cookieIsSecure() ? '; Secure' : '';
   return `${getSessionCookieName()}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${TOKEN_LIFETIME_SECONDS}${secure}`;
 }
 
 export function expiredSessionCookie() {
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  const secure = cookieIsSecure() ? '; Secure' : '';
   return `${getSessionCookieName()}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`;
 }
 

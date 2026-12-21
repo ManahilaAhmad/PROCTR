@@ -73,7 +73,8 @@ async function requireExamOwner(req, exam) {
   return Number(teacherId);
 }
 
-async function loadOwnedExam(req) {
+/** Loads req.params.examId and checks the caller owns it. Also used by cheating detection. */
+export async function loadOwnedExam(req) {
   const exam = await getExam(req.params.examId);
   const teacherId = await requireExamOwner(req, exam);
   return { exam, teacherId };

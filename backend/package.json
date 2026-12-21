@@ -19,8 +19,11 @@
     "verify-email": "node scripts/verifyEmail.mjs",
     "migrate:submissions": "node scripts/migrateSubmissionsToCloudinary.mjs",
     "migrate:cloudinary-to-supabase": "node scripts/migrateCloudinaryToSupabase.mjs",
+    "migrate:encrypt-files": "node scripts/encryptStoredFiles.mjs",
     "test": "node --experimental-test-module-mocks --test --test-isolation=none \"tests/**/*.test.*\"",
-    "seed": "node scripts/seedAll.mjs"
+    "seed": "node scripts/seedAll.mjs",
+    "make-cert": "node scripts/makeCertificates.mjs",
+    "cheating-detection": "cd \"../Cheating Detection\" && python -m uvicorn app.main:app --host 127.0.0.1 --port 8000"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",

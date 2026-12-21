@@ -12,12 +12,38 @@ npm start
 npm start
 ```
 
-Desktop defaults to `http://localhost:5000/api`, so this remains the quickest
+Desktop defaults to `https://127.0.0.1:5000/api` (run `npm run make-cert` in the backend once), so this remains the quickest
 way to present or test the project on one laptop.
+
+## HTTPS (always on)
+
+The backend, website and desktop app talk over HTTPS, so logins, session tokens,
+exam papers and submissions are encrypted on the network. Set it up once on the
+backend PC:
+
+```powershell
+# in PROCTR/backend
+npm run make-cert
+```
+
+This creates a PROCTR certificate authority (once) and a certificate for this
+PC's name and current IP addresses, and copies the CA to
+`Desktop/config/proctr-ca.crt`. If the backend PC's IP address changes, run it
+again (add extra addresses if needed: `npm run make-cert -- 192.168.1.20`).
+Nothing has to be re-trusted, because the CA stays the same.
+
+- **Student/desktop PCs:** copy `Desktop/config/proctr-ca.crt` along with the
+  Desktop app. The app trusts only this CA for the backend; nothing is installed
+  on the PC.
+- **Teacher/admin PCs (website):** copy `certs/proctr-ca.crt` to the PC and run
+  once: `powershell -ExecutionPolicy Bypass -File backend\scripts\trust-proctr-certificate.ps1 -CertificatePath <path>\proctr-ca.crt`.
+  Check that the fingerprint matches the one `make-cert` printed.
+- Never copy `certs/proctr-ca.key` or `certs/server.key` anywhere.
 
 ## Lab LAN mode
 
-1. On the dedicated backend PC, start `PROCTR/backend` with `npm start`.
+1. On the dedicated backend PC, run `npm run make-cert` (see above), then start
+   `PROCTR/backend` with `npm start`.
 2. Find its private LAN IPv4 address using `ipconfig`, for example
    `192.168.1.20`.
 3. Allow inbound TCP port `5000` in Windows Firewall on that backend PC for
