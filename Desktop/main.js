@@ -122,6 +122,9 @@ function createWindow() {
       additionalArguments: [`--proctr-api-base=${API_BASE}`]
     }
   });
+  // Each window has its own session partition, so it needs the PROCTR CA trust too
+  // (the default session's trust does not apply to it).
+  installChromiumTrust(examWindow.webContents.session);
 
   // Default screen protection to FALSE on app launch (enabled only during active exam)
   mainWindow = examWindow;
@@ -185,11 +188,36 @@ function createWindow() {
   // Sensors are spawned ONLY when a student actively joins an exam workspace via start-exam-workspace.
 }
 
+// Find a real Python. A bare "python" can resolve to the Microsoft Store shortcut
+// (WindowsApps\python.exe), which runs nothing, when the app is started from a
+// terminal opened before Python was installed. Order: PROCTR_PYTHON, standard
+// per-user/system installs (newest first), then "python" from PATH.
+function resolvePython() {
+  if (process.env.PROCTR_PYTHON && fs.existsSync(process.env.PROCTR_PYTHON)) return process.env.PROCTR_PYTHON;
+  if (process.platform === 'win32') {
+    const roots = [
+      process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Python'),
+      process.env.ProgramFiles,
+    ].filter(Boolean);
+    for (const root of roots) {
+      let dirs = [];
+      try { dirs = fs.readdirSync(root).filter(name => /^Python3\d+$/i.test(name)); } catch { continue; }
+      dirs.sort((a, b) => Number(b.slice(7)) - Number(a.slice(7)));
+      for (const dir of dirs) {
+        const exe = path.join(root, dir, 'python.exe');
+        if (fs.existsSync(exe)) return exe;
+      }
+    }
+  }
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+const PYTHON = resolvePython();
+console.log('[Electron] Python for sensors:', PYTHON);
+
 function startPythonSensors(examId, studentId, targetWebContents, securityPolicy = {}) {
   const pythonScriptPath = path.join(__dirname, 'python_sensors', 'main.py');
-  
-  // Use python executable from system path
-  pythonProcess = spawn('python', [
+
+  pythonProcess = spawn(PYTHON, [
     pythonScriptPath,
     '--exam_id', String(examId),
     '--student_id', String(studentId)
@@ -305,7 +333,8 @@ function runRestoreDefaultsSync() {
   const restoreScript = path.join(__dirname, 'python_sensors', 'restore_network_defaults.py');
   try {
     const { execSync } = require('child_process');
-    execSync(`python "${restoreScript}"`, { stdio: 'ignore', timeout: 5000 });
+    // PYTHONUTF8: the script prints emoji, which crashes on Windows' default console encoding.
+    execSync(`"${PYTHON}" "${restoreScript}"`, { stdio: 'ignore', timeout: 5000, env: { ...process.env, PYTHONUTF8: '1' } });
     console.log('[Electron] Guaranteed OS System Settings Restored to Default.');
   } catch (err) {
     console.log('[Electron Cleanup Note]:', err.message);
@@ -843,9 +872,11 @@ ipcMain.handle('submit-exam-work', async (event, { examId, studentId, sessionCod
     console.log(`[Electron] Submit triggered (${submissionType || 'MANUAL'}). Scanning: ${submissionsFolder}`);
     console.log(`[Electron] Found ${files.length} file(s):`, files.map(f => f.relativePath));
 
-    const base = apiBase || currentApiBase;
+    // Only submit to the backend this app was started with (PROCTR_API_BASE or the
+    // https://127.0.0.1:5000/api default), over HTTP(S), at its /api path.
+    const base = apiBase || API_BASE;
     const parsedBase = new URL(base);
-    if (!['localhost', '127.0.0.1'].includes(parsedBase.hostname) || parsedBase.protocol !== 'http:' || parsedBase.pathname.replace(/\/$/, '') !== '/api') {
+    if (parsedBase.origin !== new URL(API_BASE).origin || !['https:', 'http:'].includes(parsedBase.protocol) || parsedBase.pathname.replace(/\/$/, '') !== '/api') {
       throw new Error('The submission API address is not trusted.');
     }
     // Use the durable queue for manual submissions too. This creates the
