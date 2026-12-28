@@ -4,7 +4,7 @@ import Btn from '../common/Btn';
 import { API_BASE_URL } from '../../config/apiConfig';
 import { C } from '../../theme/colors';
 
-// "Cheating detection" tab of the Programming Exam Checking page. PROCTR's backend sends the
+// "Cheating detection" tab of the Exam Checking page. PROCTR's backend sends the
 // submissions to the MOSS service; this panel shows similar pairs, matched code and the
 // teacher's review. Similarity is evidence only: the teacher makes every decision.
 

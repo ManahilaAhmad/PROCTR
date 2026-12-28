@@ -8,6 +8,7 @@ BASE_EXAM_DIR = r"C:\PROCTR_Exams" if sys.platform == "win32" else os.path.expan
 DEFAULT_WHITELISTED_PROCESSES = {
     # IDEs & Code Editors
     "code.exe",             # VS Code
+    "code - oss.exe",       # PROCTR exam editor (custom Code-OSS build)
     "antigravity.exe",       # Antigravity IDE
     "antigravity-ide.exe",   # Antigravity IDE
     "pycharm64.exe",        # PyCharm

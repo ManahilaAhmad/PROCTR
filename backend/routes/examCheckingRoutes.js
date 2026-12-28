@@ -13,6 +13,8 @@ import {
   finalizeEvaluation,
   reopenEvaluation,
   listOwnFinalResults,
+  getExamIntegrity,
+  getMarkSheet,
 } from '../controllers/examCheckingController.js';
 import {
   cheatingDetectionHealth,
@@ -49,6 +51,8 @@ router.get('/exams/:examId/evaluations/:evaluationId', ...examTeacher, getEvalua
 router.post('/exams/:examId/evaluations/:evaluationId/adjust', ...examTeacher, adjustEvaluation);
 router.post('/exams/:examId/evaluations/:evaluationId/finalize', ...examTeacher, finalizeEvaluation);
 router.post('/exams/:examId/evaluations/:evaluationId/reopen', ...examTeacher, reopenEvaluation);
+router.get('/exams/:examId/integrity', ...examTeacher, getExamIntegrity);
+router.get('/exams/:examId/marksheet', ...examTeacher, getMarkSheet);
 
 // MOSS cheating detection (Python service in "Cheating Detection/", called only from here).
 const detectionLimit = createRateLimiter({ windowMs: 15 * 60 * 1000, limit: 20 });

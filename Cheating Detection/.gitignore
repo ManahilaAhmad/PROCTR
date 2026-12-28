@@ -12,8 +12,8 @@ venv/
 # Secrets & MOSS official script (contains personal MOSS userid)
 .env
 .env.local
-moss
-moss.pl
+/moss
+/moss.pl
 
 # Runtime data
 local_storage/

@@ -581,7 +581,12 @@ export const getSharedPapers = async (req, res) => {
       WHERE qp.shared_with_dec_at IS NOT NULL
       ORDER BY qp.shared_with_dec_at DESC
     `);
-    res.status(200).json({ status: 'success', papers: result.rows });
+    // file_path is an internal storage address; hand the browser a signed, decrypting link instead.
+    const papers = await Promise.all(result.rows.map(async row => ({
+      ...row,
+      exam_paper_url: row.exam_paper_url ? await getFileUrl(req, row.exam_paper_url) : null,
+    })));
+    res.status(200).json({ status: 'success', papers });
   } catch (error) {
     console.error('Error fetching shared papers for Director Exam:', error);
     res.status(500).json({ status: 'error', message: 'Failed to fetch shared papers.' });

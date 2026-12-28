@@ -81,7 +81,7 @@ class WindowTracker:
         self.callback = callback_on_violation or violation_callback
         self.whitelist = set(custom_whitelist) if custom_whitelist else DEFAULT_WHITELISTED_PROCESSES
         # Ensure system & core launcher tools are whitelisted
-        self.whitelist.update({"explorer.exe", "proctr-desktop.exe", "electron.exe", "python.exe", "pythonw.exe", "cmd.exe", "conhost.exe", "winword.exe"})
+        self.whitelist.update({"explorer.exe", "proctr-desktop.exe", "electron.exe", "python.exe", "pythonw.exe", "cmd.exe", "conhost.exe", "winword.exe", "code - oss.exe"})
         self.away_threshold_sec = away_threshold_sec
         
         self.running = False
@@ -93,9 +93,10 @@ class WindowTracker:
     def update_whitelist(self, new_whitelist):
         """Allows dynamic whitelist updating from Teacher exam options."""
         # Microsoft Word is always permitted because the released question
-        # paper can be a DOC/DOCX file.  Teacher-selected software is added
+        # paper can be a DOC/DOCX file, and "Code - OSS.exe" is PROCTR's own exam
+        # editor where students write their answers.  Teacher-selected software is added
         # around this safe core list, not allowed to accidentally remove it.
-        self.whitelist = set(new_whitelist).union({"explorer.exe", "proctr-desktop.exe", "electron.exe", "python.exe", "pythonw.exe", "cmd.exe", "conhost.exe", "winword.exe"})
+        self.whitelist = set(new_whitelist).union({"explorer.exe", "proctr-desktop.exe", "electron.exe", "python.exe", "pythonw.exe", "cmd.exe", "conhost.exe", "winword.exe", "code - oss.exe"})
 
     def start(self):
         """Starts window and process focus tracking thread."""

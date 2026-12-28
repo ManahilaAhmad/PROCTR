@@ -701,6 +701,39 @@ ipcMain.handle('launch-proctr-vscode', async (event, { workspacePath, sessionCod
   }
 });
 
+// A real file extension is short and alphanumeric. Signed link tokens contain a dot
+// ("<payload>.<signature>"), which path.extname would otherwise mistake for an extension.
+const realExtension = name => {
+  const ext = path.extname(String(name || ''));
+  return /^\.[a-z0-9]{1,5}$/i.test(ext) ? ext.toLowerCase() : '';
+};
+
+function sniffExtension(buffer) {
+  if (!buffer || buffer.length < 4) return '';
+  if (buffer.subarray(0, 4).toString('latin1') === '%PDF') return '.pdf';
+  if (buffer[0] === 0x50 && buffer[1] === 0x4b) {
+    // Word files are ZIP archives that contain word/document.xml.
+    return buffer.includes(Buffer.from('word/document.xml')) ? '.docx' : '.zip';
+  }
+  return '';
+}
+
+/** Picks a readable local file name for a downloaded exam file, never the link token. */
+function examFileName({ originalName, serverFilename, fileUrl, buffer, fallback }) {
+  let urlSegment = '';
+  try { urlSegment = decodeURIComponent(new URL(fileUrl).pathname.split('/').pop() || ''); } catch {}
+  let name = path.basename(String(originalName || ''));
+  // The renderer falls back to the URL's last segment, which for backend files is the signed token.
+  if (!name || name === urlSegment || name.length > 120) name = '';
+  if (!name && serverFilename && !/^file\.[a-z0-9]+$/i.test(serverFilename)) name = path.basename(serverFilename);
+  if (!name) name = fallback;
+  if (!realExtension(name)) {
+    const ext = realExtension(serverFilename) || realExtension(urlSegment) || sniffExtension(buffer);
+    name = name.replace(/\.+$/, '') + ext;
+  }
+  return name.replace(/[^a-zA-Z0-9._-]/g, '_') || fallback;
+}
+
 // Downloads the released Cloudinary starter package only after the backend
 // reports that the invigilator has revealed the exam materials.
 ipcMain.handle('install-starter-code', async (event, { workspacePath, fileUrl, originalName }) => {
@@ -709,9 +742,7 @@ ipcMain.handle('install-starter-code', async (event, { workspacePath, fileUrl, o
     const starterRoot = path.resolve(requireExamWorkspace(workspacePath), 'starter_code');
     fs.mkdirSync(starterRoot, { recursive: true });
     const { buffer, filename } = await fetchExamFile(event.sender, fileUrl);
-    let requestedName = path.basename(originalName || filename || new URL(fileUrl).pathname || 'starter_code');
-    // Keep the real extension (e.g. .zip) when the display name lacks one.
-    if (filename && !path.extname(requestedName) && path.extname(filename)) requestedName += path.extname(filename);
+    const requestedName = examFileName({ originalName, serverFilename: filename, fileUrl, buffer, fallback: 'starter_code' });
 
     if (requestedName.toLowerCase().endsWith('.zip')) {
       const archive = new AdmZip(buffer);
@@ -764,9 +795,11 @@ ipcMain.handle('install-exam-paper', async (event, { workspacePath, fileUrl, ori
     const paperRoot = path.resolve(requireExamWorkspace(workspacePath), 'QuestionPaper');
     fs.mkdirSync(paperRoot, { recursive: true });
     const { buffer, filename } = await fetchExamFile(event.sender, fileUrl);
-    let requestedName = path.basename(originalName || filename || new URL(fileUrl).pathname || 'question-paper');
-    if (filename && !path.extname(requestedName) && path.extname(filename)) requestedName += path.extname(filename);
-    const safeName = requestedName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'question-paper';
+    const safeName = examFileName({ originalName, serverFilename: filename, fileUrl, buffer, fallback: 'question-paper' });
+    // Remove copies saved by older versions under the signed-link token name (no usable extension).
+    for (const entry of fs.readdirSync(paperRoot)) {
+      if (/^eyJ[\w-]{20,}\.[\w-]{20,}$/.test(entry)) fs.rmSync(path.join(paperRoot, entry), { force: true });
+    }
     const paperPath = path.join(paperRoot, safeName);
     fs.writeFileSync(paperPath, buffer);
     return { status: 'success', paperPath, paperFolder: paperRoot };

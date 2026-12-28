@@ -3,7 +3,7 @@ import { Icon } from "../../theme/icons";
 
 const navItems = {
   admin: [
-    { id: "exam-checking", icon: Icon.check, label: "Programming Exam Checking" },
+    { id: "exam-checking", icon: Icon.check, label: "Exam Checking" },
     { id: "admin-labs", icon: Icon.server, label: "Labs & Networks" },
     { id: "admin-students", icon: Icon.users, label: "Students" },
     { id: "admin-teachers", icon: Icon.userCheck, label: "Teachers" },
@@ -15,7 +15,7 @@ const navItems = {
   ],
   teacher: [
     { id: "submissions", icon: Icon.fileText, label: "Submitted Exams" },
-    { id: "exam-checking", icon: Icon.check, label: "Programming Exam Checking" },
+    { id: "exam-checking", icon: Icon.check, label: "Exam Checking" },
     { id: "teacher", icon: Icon.clipboardList, label: "My Exams" },
     { id: "upload", icon: Icon.upload, label: "Upload Exam" },
     { id: "__divider__", icon: null, label: "Invigilation Duty", isDivider: true },
