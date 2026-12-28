@@ -7,12 +7,15 @@ class WorkspaceController:
     Controller handling Exam Workspace directory creation & starter files.
     """
 
-    def __init__(self, exam_id, student_id):
+    def __init__(self, exam_id, student_id, workspace_path=None):
         self.exam_id = str(exam_id)
         self.student_id = str(student_id)
         self.folder_name = f"Exam_{self.exam_id}_{self.student_id}"
-        self.workspace_dir = os.path.join(BASE_EXAM_DIR, self.folder_name)
-        self.submissions_dir = os.path.join(self.workspace_dir, "submissions")
+        # The desktop app passes the folder the student really works in.
+        self.workspace_dir = os.path.abspath(workspace_path) if workspace_path else os.path.join(BASE_EXAM_DIR, self.folder_name)
+        # Sensor records stay outside the student's exam folder.
+        self.data_dir = os.path.join(BASE_EXAM_DIR, "offline_logs", self.folder_name)
+        self.submissions_dir = os.path.join(self.workspace_dir, "Submissions")
         self.starter_dir = os.path.join(self.workspace_dir, "starter_code")
 
     def setup_workspace(self, starter_files=None):
@@ -38,6 +41,9 @@ class WorkspaceController:
             "submissions_dir": self.submissions_dir,
             "copied": copied
         }
+
+    def get_data_path(self):
+        return self.data_dir
 
     def get_workspace_path(self):
         return self.workspace_dir

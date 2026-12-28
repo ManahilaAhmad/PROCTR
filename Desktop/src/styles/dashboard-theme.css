@@ -475,6 +475,7 @@
 
 /* Desktop login layout mirrors the website while keeping the Desktop form. */
 #view-login .login-bg {
+  --login-copy: clamp(228px, 18.2vw, 282px);
   justify-content: flex-start;
   align-items: stretch;
   padding: 0;
@@ -492,12 +493,34 @@
 }
 
 #view-login .login-frame,
-#view-login .login-brand-panel,
 #view-login .login-brand-content { display: contents; }
 
+/* Left half: brand, copy + illustration, and features, centered as one group. */
+#view-login .login-brand-panel {
+  position: absolute;
+  z-index: 2;
+  inset: 0 50% 0 0;
+  display: grid;
+  grid-template-columns: var(--login-copy) minmax(0, 520px);
+  justify-content: center;
+  align-content: center;
+  align-items: center;
+  column-gap: clamp(12px, 2vw, 32px);
+  row-gap: clamp(24px, 6vh, 64px);
+  padding: 24px clamp(20px, 2.5vw, 48px);
+  background: transparent;
+}
+
+#view-login .desktop-login-brand,
+#view-login .login-feature-list {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+
 #view-login .desktop-login-brand {
-  top: 10%;
-  left: clamp(28px, 4.5vw, 56px);
+  position: relative;
+  top: auto;
+  left: auto;
   z-index: 2;
 }
 
@@ -509,11 +532,11 @@
 #view-login .desktop-login-brand-sub { color: #557987; }
 
 #view-login .login-hero-copy {
-  position: absolute;
+  position: relative;
   z-index: 2;
-  top: 31%;
-  left: clamp(28px, 4.5vw, 56px);
-  width: min(300px, 24vw);
+  top: auto;
+  left: auto;
+  width: auto;
   display: block;
   color: #557987;
   text-align: left;
@@ -540,11 +563,9 @@
 }
 
 #view-login .login-illustration {
-  position: absolute;
-  z-index: 1;
-  top: 22%;
-  left: calc(50% - 540px);
-  width: min(520px, 42vw);
+  position: static;
+  width: 100%;
+  min-width: 0;
   max-height: 47vh;
   margin: 0;
   object-fit: contain;
@@ -552,10 +573,11 @@
 }
 
 #view-login .login-feature-list {
-  position: absolute;
+  position: relative;
   z-index: 2;
-  left: clamp(28px, 4vw, 50px);
-  bottom: clamp(100px, 20vh, 160px);
+  left: auto;
+  bottom: auto;
+  margin: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
@@ -593,41 +615,36 @@
   position: absolute;
   z-index: 3;
   top: 50%;
-  right: clamp(28px, 4.2vw, 60px);
-  width: min(640px, calc(50vw - 120px));
+  left: 75%;
+  right: auto;
+  width: min(640px, calc(50vw - clamp(40px, 6vw, 120px)));
   max-width: 640px;
   margin: 0;
-  translate: 0 -50%;
+  translate: -50% -50%;
   border: 1px solid rgba(255,255,255,.86);
   border-radius: 22px;
   background: rgba(255,255,255,.96);
   box-shadow: 0 28px 80px rgba(41,91,117,.18);
 }
 
+#view-login .login-welcome,
+#view-login .login-sub { text-align: center; }
+#view-login .login-card .login-forgot { font-size: 13px; }
+
 @media (min-width: 761px) and (max-width: 1259px) {
-  #view-login .login-hero-copy { width: min(260px, 25vw); }
-  #view-login .login-hero-copy h1 { font-size: 56px; }
+  #view-login .login-bg { --login-copy: clamp(165px, 20.8vw, 233px); }
+  #view-login .login-hero-copy h1 { font-size: clamp(40px, 5vw, 56px); }
   #view-login .login-hero-copy p { max-width: 255px; font-size: 13px; }
   #view-login .login-illustration {
-    top: 23%;
-    left: calc(50% - 390px);
-    width: min(290px, 40vw);
     max-height: 45vh;
   }
   #view-login .login-feature-list {
-    left: clamp(28px, 4vw, 50px);
-    bottom: clamp(100px, 20vh, 150px);
     width: min(320px, 32vw);
     gap: 10px;
   }
   #view-login .login-feature span { width: 44px; height: 44px; }
   #view-login .login-feature strong { font-size: 11px; }
   #view-login .login-feature small { font-size: 10px; }
-  #view-login .login-card {
-    width: min(540px, calc(44vw - 62px));
-    max-width: 540px;
-    right: clamp(24px, 3vw, 42px);
-  }
 }
 
 @media (max-width: 760px), (max-height: 680px) {
@@ -640,6 +657,7 @@
     padding: 32px 0;
   }
   #view-login .login-bg::before,
+  #view-login .login-brand-panel,
   #view-login .desktop-login-brand,
   #view-login .login-hero-copy,
   #view-login .login-illustration,
@@ -647,7 +665,7 @@
   #view-login .login-card {
     position: relative;
     top: auto;
-    right: auto;
+    left: auto;
     width: calc(100% - 48px);
     max-width: 480px;
     margin: 0 24px;

@@ -170,14 +170,15 @@ function createWindow() {
   // Sensors are spawned ONLY when a student actively joins an exam workspace via start-exam-workspace.
 }
 
-function startPythonSensors(examId, studentId, targetWebContents, securityPolicy = {}) {
+function startPythonSensors(examId, studentId, targetWebContents, securityPolicy = {}, workspacePath = '') {
   const pythonScriptPath = path.join(__dirname, 'python_sensors', 'main.py');
   
   // Use python executable from system path
   pythonProcess = spawn('python', [
     pythonScriptPath,
     '--exam_id', String(examId),
-    '--student_id', String(studentId)
+    '--student_id', String(studentId),
+    '--workspace', workspacePath
   ]);
 
   console.log('[Electron] Spawned Python Background Sensor Engine PID:', pythonProcess.pid);
@@ -188,6 +189,8 @@ function startPythonSensors(examId, studentId, targetWebContents, securityPolicy
     clipboard_threshold_chars: securityPolicy.clipboard_threshold_chars,
     focus_loss_seconds: securityPolicy.focus_loss_seconds,
   };
+  // A sensor process that has already exited must not crash the app.
+  pythonProcess.stdin.on('error', err => console.error('[Python Sensor Input Error]:', err.message));
   pythonProcess.stdin.write(`${JSON.stringify(policyCommand)}\n`);
 
   // Listen to JSON lines printed by Python sensors
@@ -506,7 +509,7 @@ ipcMain.handle('start-exam-workspace', async (event, { examId, studentId, submis
       if (pythonProcess) {
         pythonProcess.kill();
       }
-      startPythonSensors(examId || 1, submissionStudentId || studentId || 101, event.sender, securityPolicy || {});
+      startPythonSensors(examId || 1, submissionStudentId || studentId || 101, event.sender, securityPolicy || {}, workspacePath);
     }
 
     if (isStudent !== false) activeSubmissions.set(event.sender.id, { workspacePath, examId, studentId: submissionStudentId || studentId });
@@ -589,6 +592,7 @@ ipcMain.handle('install-starter-code', async (event, { workspacePath, fileUrl, o
     const starterRoot = path.resolve(requireExamWorkspace(workspacePath), 'starter_code');
     fs.mkdirSync(starterRoot, { recursive: true });
     const buffer = await downloadBuffer(fileUrl);
+    const installedFiles = [];
     const requestedName = path.basename(originalName || new URL(fileUrl).pathname || 'starter_code');
 
     if (requestedName.toLowerCase().endsWith('.zip')) {
@@ -606,11 +610,18 @@ ipcMain.handle('install-starter-code', async (event, { workspacePath, fileUrl, o
         else {
           fs.mkdirSync(path.dirname(destination), { recursive: true });
           fs.writeFileSync(destination, entry.getData());
+          installedFiles.push(destination);
         }
       }
     } else {
       const safeName = requestedName.replace(/[^a-zA-Z0-9._-]/g, '_') || 'starter_code.txt';
       fs.writeFileSync(path.join(starterRoot, safeName), buffer);
+      installedFiles.push(path.join(starterRoot, safeName));
+    }
+
+    // The file sensor restores and reports starter files that get deleted.
+    if (pythonProcess?.stdin.writable) {
+      pythonProcess.stdin.write(`${JSON.stringify({ type: 'PROTECT_FILES', paths: installedFiles })}\n`);
     }
 
     return { status: 'success', starterPath: starterRoot };

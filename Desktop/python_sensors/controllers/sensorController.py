@@ -23,16 +23,16 @@ class SensorController:
     Orchestrates Workspace setup, Database connection, Sensors & IPC stream to Electron.
     """
 
-    def __init__(self, exam_id=1, student_id=101, custom_whitelist=None, allowed_subnet="192.168.18.0/24"):
+    def __init__(self, exam_id=1, student_id=101, custom_whitelist=None, allowed_subnet="192.168.18.0/24", workspace_path=None):
         self.exam_id = exam_id
         self.student_id = student_id
 
         # 1. Initialize Workspace Controller & Path
-        self.workspace_ctrl = WorkspaceController(exam_id=self.exam_id, student_id=self.student_id)
+        self.workspace_ctrl = WorkspaceController(exam_id=self.exam_id, student_id=self.student_id, workspace_path=workspace_path)
         self.workspace_info = self.workspace_ctrl.setup_workspace()
         
         # 2. Initialize Database & Models
-        self.db = DatabaseManager(self.workspace_ctrl.get_workspace_path())
+        self.db = DatabaseManager(self.workspace_ctrl.get_data_path())
         self.violation_model = ViolationModel(self.db)
         
         # 3. Initialize Violation Controller
@@ -107,6 +107,8 @@ class SensorController:
                             self.clipboard_sensor.max_paste_chars = int(data.get("clipboard_threshold_chars"))
                         if data.get("focus_loss_seconds") is not None:
                             self.window_sensor.away_threshold_sec = int(data.get("focus_loss_seconds"))
+                    elif cmd_type == "PROTECT_FILES":
+                        self.fs_sensor.protect_files(data.get("paths", []))
                     elif cmd_type == "FORCE_STOP":
                         self.stop()
                         sys.exit(0)

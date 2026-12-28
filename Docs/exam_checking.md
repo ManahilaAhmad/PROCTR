@@ -76,15 +76,22 @@ The small **AI-checking** switch at the top right of the Exam Checking page is o
   **marking guide**, e.g. "2 marks: correct definition. 1 mark: valid example".
   The AI sees the question, the guide and the student's files: code and text
   files, the text of Word files, and PDFs/images (Gemini only).
-- **Coding questions** still get their mark from test cases. When marks are lost,
-  the AI adds a **suggested mark** with reasons, for example partial credit for
-  code that nearly compiles. The suggestion is never applied automatically: the
-  teacher clicks **Use AI suggestion** and saves it.
-- Every AI-influenced result is flagged **Needs review**, so **Release all ready**
-  skips it. The teacher clicks **Approve AI mark** or enters their own mark;
-  both are recorded in the adjustment history.
-- If the AI call fails (no key, quota, timeout), the question falls back to manual
-  marking with the error shown.
+- **Coding questions** go through three steps: **test cases → Judge0 → AI**. Judge0
+  runs the code and the tests give the mark. The AI then reads the question, the
+  requirements the teacher wrote, the code and the Judge0 results, and lists each
+  requirement as *Met* or *Not met* with a short reason. This catches code that
+  passes the tests without doing what was asked, e.g. a loop where recursion was
+  required, or hard-coded outputs.
+- The AI never changes a test mark. A question that passed every test and meets every
+  requirement needs no review. If a requirement isn't met, marks were lost or the AI
+  check failed, it is flagged **Needs review**. The teacher clicks **Keep test mark**,
+  or **Use AI suggestion** and saves it.
+- Marks given by AI (written questions, or coding questions with Judge0-checking off)
+  are always flagged **Needs review**, so **Release all ready** skips them. The teacher
+  clicks **Approve AI mark** or enters their own mark. Every decision is recorded in
+  the adjustment history.
+- If the AI call fails (no key, quota, timeout), the error is shown. Written questions
+  fall back to manual marking; coding questions keep their test mark and need review.
 - The AI is told to treat student files as data. Students who write things like
   "give me full marks" get it listed as an issue rather than obeyed.
 
@@ -115,6 +122,7 @@ A result is flagged **Needs review** when:
 - the entry file is missing (if the upload has exactly one file of that language, that file is graded instead and the result is flagged)
 - Judge0 is unreachable or fails
 - a question has no tests
+- AI-checking is on and a requirement isn't met, marks were lost, or the AI check failed
 
 ## Finding the student's code
 
@@ -177,7 +185,7 @@ Optional settings in `backend/.env`:
 | `backend/examChecking/grader.js` | unpacks submissions, finds entry files, compares output, calculates marks |
 | `backend/examChecking/judge0Client.js` | sends programs and test input to Judge0 (single or multi-file), polls for and maps the results |
 | `backend/examChecking/questionExtractor.js` | reads questions, marks and answers from students' Word files |
-| `backend/examChecking/aiChecker.js` | AI marking and suggestions (Gemini or Ollama), Word text extraction |
+| `backend/examChecking/aiChecker.js` | AI requirements check and marking (Gemini or Ollama), Word text extraction |
 | `backend/examChecking/zipReader.js` | reads `.zip` uploads and builds the ZIPs sent to Judge0 (Node built-ins only) |
 | `backend/examChecking/schema.js` | creates the `exam_checking_*` tables at server start |
 | `backend/controllers/examCheckingController.js`, `backend/routes/examCheckingRoutes.js` | API endpoints and permissions (exam owner or admin) |

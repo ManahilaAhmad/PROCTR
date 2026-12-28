@@ -227,11 +227,13 @@ test('clamps and rounds AI marks and rejects non-JSON answers', () => {
   assert.throws(() => parseAiMark('I think 4 marks', 5));
 });
 
-test('with AI on: marks no-test questions by AI and only suggests for test questions', async () => {
+test('with AI on: marks no-test questions by AI and checks test questions after Judge0', async () => {
   const calls = [];
   const aiMark = async ({ question, maxMarks, testSummary }) => {
     calls.push({ question: question.question_number, testSummary });
-    return { awarded_marks: maxMarks - 1, feedback: `AI feedback Q${question.question_number}`, strengths: [], issues: [], model: 'fake' };
+    const passed = question.question_number === 1;
+    return { requirements: [{ requirement: 'adds one', met: passed, evidence: '' }], awarded_marks: passed ? maxMarks : maxMarks - 1,
+      feedback: `AI feedback Q${question.question_number}`, strengths: [], issues: [], model: 'fake' };
   };
   const result = await gradeSubmission({
     totalMarks: 15, aiEnabled: true, aiMark,
@@ -247,7 +249,9 @@ test('with AI on: marks no-test questions by AI and only suggests for test quest
   });
   const [full, failed, theory] = result.question_results;
   assert.equal(full.awarded_marks, 5);
-  assert.equal(full.ai_suggestion, undefined, 'full test marks need no AI suggestion');
+  assert.equal(full.ai_check.requirements_met, true, 'the AI also checks questions that passed every test');
+  assert.equal(full.review_required, false);
+  assert.equal(full.ai_suggestion, undefined, 'a confirmed full mark needs no suggestion');
   assert.equal(failed.awarded_marks, 0, 'the AI suggestion must not change the test mark');
   assert.equal(failed.ai_suggestion.awarded_marks, 4);
   assert.match(calls.find(call => call.question === 2).testSummary, /wrong_answer/);
@@ -255,6 +259,47 @@ test('with AI on: marks no-test questions by AI and only suggests for test quest
   assert.equal(theory.awarded_marks, 4);
   assert.equal(result.total_awarded_marks, 9);
   assert.equal(result.review_required, true);
+});
+
+test('test cases -> Judge0 -> AI: the AI result decides on review, never the mark', async () => {
+  const steps = [];
+  const grade = aiMark => gradeSubmission({
+    totalMarks: 5, aiEnabled: true,
+    aiMark: async input => { steps.push('ai'); return aiMark(input); },
+    settings: judge0(fakeJudge0({ judge: () => { steps.push('judge0'); return { stdout: '120\n' }; } })),
+    assets: [{ relative_path: 'main.py', buffer: Buffer.from('print(120)') }],
+    questions: [{ question_id: 1, question_number: 1, question_text: 'Print n! using recursion', max_marks: 5, programming_language: 'python',
+      entry_file: 'main.py', test_cases: [{ name: 'five', stdin: '5', expected_stdout: '120', weight: 1 }] }],
+  });
+  const answer = (requirements, marks) => ({ requirements, awarded_marks: marks, feedback: '', strengths: [], issues: [], model: 'fake' });
+
+  let summary;
+  const unmet = await grade(input => { summary = input.testSummary; return answer([{ requirement: 'uses recursion', met: false, evidence: 'prints a constant' }], 1); });
+  assert.deepEqual(steps, ['judge0', 'ai']);
+  assert.match(summary, /File that was run: main.py[\s\S]*five \(weight 1\): passed/);
+  assert.equal(unmet.total_awarded_marks, 5, 'the AI never changes the test mark');
+  assert.equal(unmet.status, 'review_required');
+  assert.equal(unmet.question_results[0].ai_check.requirements_met, false);
+  assert.equal(unmet.question_results[0].ai_suggestion.awarded_marks, 1);
+
+  const met = await grade(() => answer([{ requirement: 'uses recursion', met: true, evidence: '' }], 5));
+  assert.equal(met.status, 'graded');
+
+  const nothingChecked = await grade(() => answer([], 5));
+  assert.equal(nothingChecked.status, 'review_required', 'an AI answer without requirements confirms nothing');
+
+  const failed = await grade(() => { throw new Error('quota exceeded'); });
+  assert.equal(failed.total_awarded_marks, 5);
+  assert.equal(failed.status, 'review_required', 'an unchecked result must not be released automatically');
+  assert.match(failed.question_results[0].ai_error, /quota exceeded/);
+});
+
+test('reads the AI requirement list and treats unclear answers as not met', () => {
+  const parsed = parseAiMark(JSON.stringify({ awarded_marks: 3.9, requirements: [
+    { requirement: 'recursion', met: true, evidence: 'fact calls itself' }, { requirement: 'loop', met: 'partly' }, { requirement: ' ' }, null,
+  ] }), 3.9);
+  assert.deepEqual(parsed.requirements.map(item => item.met), [true, false]);
+  assert.equal(parsed.awarded_marks, 3.9, 'rounding must not go above the maximum');
 });
 
 test('with AI on: an AI failure falls back to manual marking', async () => {

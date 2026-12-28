@@ -122,6 +122,64 @@ export const evaluateFuzzy = async (req, res) => {
   }
 };
 
+// Every recorded event for one exam ($1), from both sources: proctoring_event
+// and the violations the desktop app reports. Desktop severities are mapped to
+// the tiers the website uses (CRITICAL is a hard violation).
+const EXAM_EVENTS_CTE = `
+  exam_events AS (
+    SELECT pe.event_id::text AS event_id, pe.exam_id, pe.student_id, pe.event_type,
+           pe.severity, pe.description, pe.metadata, pe.created_at::timestamptz AS created_at
+    FROM proctoring_event pe
+    WHERE pe.exam_id = $1
+    UNION ALL
+    SELECT 'desktop-' || dvl.violation_id, dvl.exam_id, dvl.student_id, dvl.title,
+           CASE UPPER(COALESCE(dvl.severity, 'HIGH'))
+             WHEN 'CRITICAL' THEN 'Hard' WHEN 'MEDIUM' THEN 'Medium' WHEN 'LOW' THEN 'Low' ELSE 'High'
+           END,
+           COALESCE(NULLIF(dvl.description, ''), dvl.title), NULL::jsonb, dvl.detected_at
+    FROM desktop_violation_log dvl
+    WHERE dvl.exam_id = $1
+  )`;
+
+/* ===========================================================
+   LIST EXAMS THIS USER MAY MONITOR (Live Dashboard & Reports)
+   Teachers see exams they own or invigilate; admins see all.
+=========================================================== */
+export const listMonitoredExams = async (req, res) => {
+  try {
+    const isAdmin = req.sessionUser.role === 'admin';
+    const result = await pool.query(`
+      SELECT e.exam_id, e.exam_type, c.course_code, c.course_title, s.section_name,
+             live.session_code, live.status AS session_status, live.duration_minutes,
+             CASE WHEN live.is_timer_started THEN live.timer_start_time END AS timer_start_time,
+             (live.status IS NOT DISTINCT FROM 'ACTIVE') AS is_live,
+             (live.live_session_id IS NOT NULL
+               OR EXISTS (SELECT 1 FROM desktop_violation_log dvl WHERE dvl.exam_id=e.exam_id)
+               OR EXISTS (SELECT 1 FROM proctoring_event pe WHERE pe.exam_id=e.exam_id)
+               OR EXISTS (SELECT 1 FROM student_submission ss WHERE ss.exam_id=e.exam_id)) AS has_report
+      FROM exam e
+      JOIN course_offering co ON co.course_offering_id=e.course_offering_id
+      JOIN course c ON c.course_id=co.course_id
+      JOIN section s ON s.section_id=co.section_id
+      LEFT JOIN LATERAL (
+        SELECT les.* FROM live_exam_session les WHERE les.exam_id=e.exam_id
+        ORDER BY (les.status='ACTIVE') DESC, les.live_session_id DESC LIMIT 1
+      ) live ON TRUE
+      ${isAdmin ? '' : `WHERE EXISTS (
+        SELECT 1 FROM teacher actor
+        LEFT JOIN exam_schedule es ON es.exam_id=e.exam_id
+        LEFT JOIN invigilator_assignment ia ON ia.schedule_id=es.schedule_id AND ia.teacher_id=actor.teacher_id
+        WHERE actor.user_id=$1 AND (e.teacher_id=actor.teacher_id OR ia.invigilator_assignment_id IS NOT NULL)
+      )`}
+      ORDER BY is_live DESC, (live.live_session_id IS NOT NULL) DESC, e.exam_id DESC
+    `, isAdmin ? [] : [req.sessionUser.sub]);
+    res.status(200).json({ status: 'success', exams: result.rows });
+  } catch (error) {
+    console.error('Error listing monitored exams:', error);
+    res.status(500).json({ status: 'error', message: 'Failed to load your exams.' });
+  }
+};
+
 /* ===========================================================
    GET ALL EVENTS FOR AN EXAM (for Live Dashboard & Reports)
 =========================================================== */
@@ -129,11 +187,11 @@ export const getExamEvents = async (req, res) => {
   const { examId } = req.params;
   try {
     const result = await pool.query(`
+      WITH ${EXAM_EVENTS_CTE}
       SELECT pe.*, s.registration_no, u.first_name || ' ' || u.last_name as student_name
-      FROM proctoring_event pe
+      FROM exam_events pe
       JOIN student s ON pe.student_id = s.student_id
       JOIN users u ON s.user_id = u.user_id
-      WHERE pe.exam_id = $1
       ORDER BY pe.created_at DESC
     `, [examId]);
 
@@ -151,6 +209,7 @@ export const getExamSummary = async (req, res) => {
   const { examId } = req.params;
   try {
     const summaryRes = await pool.query(`
+      WITH ${EXAM_EVENTS_CTE}
       SELECT 
         s.student_id,
         s.registration_no,
@@ -173,7 +232,7 @@ export const getExamSummary = async (req, res) => {
       JOIN exam e ON e.course_offering_id = co.course_offering_id
       JOIN student s ON en.student_id = s.student_id
       JOIN users u ON s.user_id = u.user_id
-      LEFT JOIN proctoring_event pe ON pe.student_id = s.student_id AND pe.exam_id = e.exam_id
+      LEFT JOIN exam_events pe ON pe.student_id = s.student_id
       WHERE e.exam_id = $1
       GROUP BY s.student_id, s.registration_no, u.first_name, u.last_name
       ORDER BY 

@@ -60,3 +60,8 @@
 details.ec-word { border: 1px solid #cfe0fb; background: #f5f9ff; border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
 details.ec-word summary { cursor: pointer; font-size: 13px; font-weight: 700; color: #1d4f91; }
 details.ec-word .ec-pre { white-space: pre-wrap; }
+.ec-steps { gap: 8px; margin-top: 10px; color: #8ca2ad; }
+.ec-reqs { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; color: #263f4b; }
+.ec-reqs li { display: flex; gap: 8px; align-items: flex-start; }
+.ec-reqs .ec-pill { flex-shrink: 0; }
+.ec-reqs .ec-muted { display: block; margin: 0; }

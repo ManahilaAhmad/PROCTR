@@ -25,6 +25,7 @@ import proctoringRoutes from './routes/proctoringRoutes.js';
 import submissionRoutes from './routes/submissionRoutes.js';
 import { setIO } from './socketRegistry.js';
 import { ensureSubmissionSchema } from './service/submissionSchema.js';
+import { ensureProctoringSchema } from './service/proctoringSchema.js';
 import { ensureExamCheckingSchema } from './examChecking/schema.js';
 import adminRoutes from './routes/adminRoutes.js';
 import examFileRoutes from './routes/examFileRoutes.js';
@@ -300,6 +301,7 @@ setIO(io);
 // ── Start Server ────────────────────────────────────────────
 await ensureSubmissionSchema();
 await ensureExamCheckingSchema();
+await ensureProctoringSchema();
 httpServer.listen(PORT, '0.0.0.0', () => {
   console.log(`PROCTR Backend Server (HTTP + Socket.IO) is listening on port ${PORT}`);
 });

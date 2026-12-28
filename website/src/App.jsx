@@ -160,9 +160,9 @@ export default function App() {
       case "inv-monitor":
         return <InvigilatorPage activePage="monitor" setPage={navigateTo} user={user} />;
       case "live-monitor":
-        return <LiveDashboardPage setPage={navigateTo} user={user} />;
+        return ["teacher", "admin"].includes(user?.userType) ? <LiveDashboardPage setPage={navigateTo} user={user} /> : <p>Access denied.</p>;
       case "exam-reports":
-        return <PostExamReportPage setPage={navigateTo} user={user} />;
+        return ["teacher", "admin"].includes(user?.userType) ? <PostExamReportPage setPage={navigateTo} user={user} /> : <p>Access denied.</p>;
       default:
         return <DECPage activePage="dec" setPage={navigateTo} user={user} />;
     }

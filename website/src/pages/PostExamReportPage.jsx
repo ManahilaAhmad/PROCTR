@@ -1,49 +1,74 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { C } from '../theme/colors';
 import { Icon } from '../theme/icons';
 import PageWrap from '../components/common/PageWrap';
 import Card from '../components/common/Card';
 import Btn from '../components/common/Btn';
 import Table from '../components/common/Table';
+import Select from '../components/common/Select';
 import StatCard from '../components/common/StatCard';
 import { RiskBadge, ViolationTimeline } from '../components/common/ExamMonitorComponents';
 import { API_BASE_URL } from '../config/apiConfig';
+import { examLabel, fetchProctoring, summarizeStudents } from '../utils/proctoringEvents';
 
 const teacherAccent = '#557987';
 const teacherAccentLight = '#e5f0f4';
 
-export default function PostExamReportPage({ setPage, examId = 1 }) {
-  const [summary, setSummary]   = useState([]);
+export default function PostExamReportPage({ setPage, user }) {
+  const [exams, setExams]       = useState([]);
+  const [examsLoaded, setExamsLoaded] = useState(false);
+  const [examId, setExamId]     = useState(null);
+  const [students, setStudents] = useState([]);
   const [events, setEvents]     = useState([]);
+  const [loadedExamId, setLoadedExamId] = useState(null);
+  const [error, setError]       = useState('');
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'flagged' | 'clean'
-  const [selectedStudent, setSelectedStudent] = useState(null);
-  const [studentEvents, setStudentEvents]     = useState([]);
+  const [selectedStudentId, setSelectedStudentId] = useState(null);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/proctoring/summary/${examId}`)
-      .then(res => res.json())
+    let cancelled = false;
+    fetchProctoring(`${API_BASE_URL}/proctoring/exams`)
       .then(data => {
-        if (data.status === 'success') setSummary(data.summary);
+        if (cancelled) return;
+        const reportable = data.exams.filter(exam => exam.has_report);
+        setExams(reportable);
+        setExamId((reportable.find(exam => !exam.is_live) || reportable[0])?.exam_id ?? null);
+        setExamsLoaded(true);
       })
-      .catch(() => {});
+      .catch(err => { if (!cancelled) setError(err.message); });
+    return () => { cancelled = true; };
+  }, []);
 
-    fetch(`${API_BASE_URL}/proctoring/events/${examId}`)
-      .then(res => res.json())
-      .then(data => {
-        if (data.status === 'success') setEvents(data.events);
-      })
-      .catch(() => {});
+  useEffect(() => {
+    if (!examId) return undefined;
+    let cancelled = false;
+    Promise.all([
+      fetchProctoring(`${API_BASE_URL}/proctoring/summary/${examId}`),
+      fetchProctoring(`${API_BASE_URL}/proctoring/events/${examId}`),
+    ]).then(([summaryData, eventData]) => {
+      if (cancelled) return;
+      setStudents(summaryData.summary);
+      setEvents(eventData.events);
+      setLoadedExamId(examId);
+    }).catch(err => { if (!cancelled) setError(err.message); });
+    return () => {
+      cancelled = true;
+      setError('');
+      setLoadedExamId(null);
+      setSelectedStudentId(null);
+    };
   }, [examId]);
 
-  const handleRowClick = (student) => {
-    setSelectedStudent(student);
-    const filtered = events.filter(e => e.student_id === student.student_id);
-    setStudentEvents(filtered);
-  };
+  const exam = exams.find(item => item.exam_id === examId) || null;
+  const isLoaded = examId !== null && loadedExamId === examId;
+  const summary = useMemo(() => summarizeStudents(students, events), [students, events]);
+  const selectedStudent = summary.find(s => s.student_id === selectedStudentId) || null;
+  const studentEvents = events.filter(e => e.student_id === selectedStudentId);
 
   const handleExport = () => {
     const reportData = {
       exam_id: examId,
+      exam: examLabel(exam),
       generated_at: new Date().toISOString(),
       summary: summary,
       all_events: events
@@ -66,7 +91,7 @@ export default function PostExamReportPage({ setPage, examId = 1 }) {
 
   const totalStudents   = summary.length;
   const flaggedStudents = summary.filter(s => s.overall_risk_tier !== 'Clean').length;
-  const hardViolations  = summary.reduce((acc, s) => acc + parseInt(s.hard_violations || 0), 0);
+  const hardViolations  = summary.reduce((acc, s) => acc + s.hard_violations, 0);
 
   return (
     <PageWrap
@@ -74,15 +99,35 @@ export default function PostExamReportPage({ setPage, examId = 1 }) {
       subtitle="Complete class overview, student risk tiering, and detailed incident audits"
       actions={
         <div style={{ display: 'flex', gap: 10 }}>
-          <Btn variant="navy" onClick={handleExport}>
+          <Btn variant="navy" onClick={handleExport} disabled={!isLoaded}>
             📥 Export Academic Integrity Report
           </Btn>
-          <Btn variant="ghost" onClick={() => setPage('teacher')}>
-            ← Back to Exams
-          </Btn>
+          {user?.userType === 'teacher' && (
+            <Btn variant="ghost" onClick={() => setPage('teacher')}>
+              ← Back to Exams
+            </Btn>
+          )}
         </div>
       }
     >
+      {exams.length > 0 && (
+        <div style={{ maxWidth: 460 }}>
+          <Select label="Exam" value={examId || ''} onChange={e => setExamId(Number(e.target.value))}>
+            {exams.map(exam => <option key={exam.exam_id} value={exam.exam_id}>{examLabel(exam)}</option>)}
+          </Select>
+        </div>
+      )}
+      {error && (
+        <div role="alert" style={{ marginBottom: 18, padding: '11px 14px', borderRadius: 8, background: C.redLight, color: C.red, fontSize: 13, fontWeight: 600 }}>
+          {error}
+        </div>
+      )}
+
+      {!isLoaded ? (
+        !error && <Card style={{ textAlign: 'center', padding: '48px 20px', color: C.grey500, fontSize: 14 }}>
+          {examsLoaded && !exam ? 'No exam has been conducted yet. Reports appear here once an exam has started.' : 'Loading report…'}
+        </Card>
+      ) : <>
       {/* ── Stat Bar ── */}
       <div className="resp-grid-4" style={{ marginBottom: 24 }}>
         <StatCard label="Total Evaluated" value={totalStudents} icon={Icon.users} accent={teacherAccent} light={teacherAccentLight} delay={0} />
@@ -106,7 +151,7 @@ export default function PostExamReportPage({ setPage, examId = 1 }) {
                 Registration No: {selectedStudent.registration_no} · Hard Violations: {selectedStudent.hard_violations} · Total Events: {studentEvents.length}
               </span>
             </div>
-            <Btn variant="navy" onClick={() => setSelectedStudent(null)}>
+            <Btn variant="navy" onClick={() => setSelectedStudentId(null)}>
               ← Back to Class Overview
             </Btn>
           </div>
@@ -162,13 +207,14 @@ export default function PostExamReportPage({ setPage, examId = 1 }) {
                 <span style={{ color: C.grey400 }}>0</span>
               ),
               <strong style={{ color: C.navy }}>{s.total_violations}</strong>,
-              <Btn variant="ghost" size="sm" onClick={() => handleRowClick(s)}>
+              <Btn variant="ghost" size="sm" onClick={() => setSelectedStudentId(s.student_id)}>
                 Inspect Detail Audit
               </Btn>
             ])}
           />
         </Card>
       )}
+      </>}
     </PageWrap>
   );
 }

@@ -122,12 +122,29 @@ test('uploads private raw buffers and persists empty files as metadata', async t
   for (const { options } of uploads) {
     assert.equal(options.resource_type, 'raw');
     assert.equal(options.type, 'authenticated');
-    assert.equal(options.overwrite, false);
+    assert.equal(options.overwrite, true, 'a retry must replace its own earlier attempt');
     assert.ok(options.public_id.startsWith(`${manifest.folder}/`));
   }
   assert.match(manifest.files[0].public_id, /\.py$/);
   assert.match(manifest.report.public_id, /\.html$/);
   assert.equal(deleted.length, 0);
+});
+
+test('retries a dropped connection with the same file ID, so no duplicate is stored', async t => {
+  const publicIds = [];
+  t.mock.method(cloudinary.uploader, 'upload_stream', (options, callback) => new Writable({
+    write(chunk, encoding, done) { done(); },
+    final(done) {
+      publicIds.push(options.public_id);
+      if (publicIds.length === 1) callback(Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }));
+      else callback(null, { public_id: options.public_id });
+      done();
+    }
+  }));
+  const manifest = await uploadSubmissionAssets(uploadInput([]));
+  assert.equal(publicIds.length, 2);
+  assert.equal(publicIds[0], publicIds[1]);
+  assert.equal(manifest.report.public_id, publicIds[0]);
 });
 
 test('uses separate folders for every upload attempt and exam', async t => {

@@ -9,8 +9,12 @@ import { questionsFromFiles } from './questionExtractor.js';
 // Questions without test cases are marked by AI when the exam's AI toggle is on,
 // otherwise by the teacher. With the exam's Judge0 switch off, coding questions are
 // not run either: AI marks them against their test cases by reading the code, or the
-// teacher marks them. With AI on, test-case questions that lose marks also
-// get an AI *suggested* mark the teacher may accept; the test mark is unchanged.
+// teacher marks them.
+//
+// With AI on, every coding question goes through: test cases -> Judge0 -> AI. The AI
+// reads the code and the Judge0 results and checks whether the question's requirements
+// are met. It never changes the test mark: unmet requirements, lost marks or a failed
+// AI check flag the question for teacher review, with a suggested mark.
 
 export const COMPARISON_MODES = Object.freeze({
   exact: 'Exact match (ignores trailing spaces and blank lines at the end)',
@@ -116,31 +120,60 @@ const snippet = text => {
 };
 const round2 = value => Math.round(value * 100) / 100;
 
-function describeTests(result) {
-  if (result.compile_error) return `Compilation failed:\n${result.compile_error}`;
-  if (result.runner_error || !result.test_results.length) return result.feedback;
-  return result.test_results.map(test => `- ${test.name} (weight ${test.weight}): ${test.status}`).join('\n')
-    + `\nTest mark: ${result.awarded_marks} of ${result.max_marks}.`;
+const clipForAi = value => snippet(value).slice(0, 600);
+
+/** The Judge0 outcome written out for the AI: every test's status, with details for failed ones. */
+function describeTests(result, question) {
+  const file = result.graded_file ? `File that was run: ${result.graded_file}\n` : '';
+  if (result.compile_error) return `${file}Compilation failed:\n${result.compile_error}`;
+  if (result.runner_error || !result.test_results.length) return `${file}${result.feedback}`;
+  const lines = result.test_results.map((test, index) => {
+    const line = `- ${test.name} (weight ${test.weight}): ${test.status}`;
+    if (test.passed) return line;
+    const testCase = question.test_cases[index];
+    return [line,
+      `  input:\n${clipForAi(testCase.stdin) || '(none)'}`,
+      `  expected output:\n${clipForAi(testCase.expected_stdout)}`,
+      `  program output:\n${clipForAi(test.actual_stdout) || '(none)'}`,
+      test.stderr ? `  errors:\n${clipForAi(test.stderr)}` : null,
+    ].filter(Boolean).join('\n');
+  });
+  return `${file}${lines.join('\n')}\nTest mark: ${result.awarded_marks} of ${result.max_marks}.`;
 }
 
-/** With AI on, a test-graded question that lost marks gets an AI suggestion (never applied automatically). */
-async function addAiSuggestion(result, question, ai) {
-  if (!ai || result.grading !== 'tests' || result.awarded_marks >= result.max_marks) return result;
+/**
+ * Last step for a coding question, after Judge0: the AI checks the question's requirements.
+ * The test mark is never changed here. The result only skips teacher review when all
+ * marks were earned and the AI found every requirement met.
+ */
+async function checkRequirements(result, question, ai) {
+  if (!ai || result.grading !== 'tests') return result;
   try {
-    const suggestion = await ai.mark({ question, maxMarks: result.max_marks, content: ai.content(), testSummary: describeTests(result) });
-    return { ...result, review_required: true, ai_suggestion: suggestion };
+    const check = await ai.mark({ question, maxMarks: result.max_marks, content: ai.content(), testSummary: describeTests(result, question) });
+    const requirements = check.requirements || [];
+    // null = the AI listed no requirements, so nothing was confirmed.
+    const met = requirements.length ? requirements.every(item => item.met) : null;
+    const aiCheck = { ...check, requirements, requirements_met: met };
+    // AI marks are rounded to 0.25, so allow for that when comparing.
+    const lowerMark = check.awarded_marks < result.awarded_marks - 0.125;
+    if (result.awarded_marks >= result.max_marks && met && !lowerMark) return { ...result, ai_check: aiCheck };
+    const differs = Math.abs(check.awarded_marks - result.awarded_marks) > 0.125;
+    return {
+      ...result, review_required: true, ai_check: aiCheck,
+      ...(differs ? { ai_suggestion: { awarded_marks: check.awarded_marks, feedback: check.feedback } } : {}),
+    };
   } catch (error) {
-    return { ...result, ai_error: error.message };
+    // The requirements were not checked, so this must not be released without a look.
+    return { ...result, review_required: true, ai_error: error.message };
   }
 }
 
 /** Test cases written out for the AI when they are not run (Judge0 off). */
 function describeExpectedTests(question) {
-  const clip = value => snippet(value).slice(0, 600);
   return question.test_cases.map((testCase, index) => [
     `Test ${index + 1}: ${testCase.name} (weight ${testCase.weight}, comparison ${testCase.comparison || 'exact'})`,
-    `  input:\n${clip(testCase.stdin) || '(none)'}`,
-    `  expected output:\n${clip(testCase.expected_stdout)}`,
+    `  input:\n${clipForAi(testCase.stdin) || '(none)'}`,
+    `  expected output:\n${clipForAi(testCase.expected_stdout)}`,
   ].join('\n')).join('\n');
 }
 
@@ -178,6 +211,7 @@ async function gradeQuestion({ question, files, settings, ai, judge0Enabled }) {
   if (!entry.path) {
     return { ...base, grading: 'tests', review_required: true, feedback: `${entry.note} 0 of ${question.test_cases.length} tests could be run.` };
   }
+  base.graded_file = entry.path;
 
   let suite;
   try {
@@ -245,7 +279,7 @@ export async function gradeSubmission({ questions, totalMarks, assets, settings 
   const wordAnswers = new Map((word?.questions || []).map(item => [Number(item.question_number), item.answer_text]));
   const questionResults = [];
   for (const question of questions) {
-    const graded = await addAiSuggestion(await gradeQuestion({ question, files, settings, ai, judge0Enabled }), question, ai);
+    const graded = await checkRequirements(await gradeQuestion({ question, files, settings, ai, judge0Enabled }), question, ai);
     const answer = wordAnswers.get(Number(question.question_number));
     questionResults.push(answer ? { ...graded, word_answer: { file: word.file, text: answer } } : graded);
   }
