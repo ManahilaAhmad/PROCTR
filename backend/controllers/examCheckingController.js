@@ -10,9 +10,10 @@ import { examIntegrity, studentLogSummary } from '../service/integrityService.js
 
 // Exam checking. Teachers define questions with hidden stdin/stdout test cases;
 // submissions are compiled and run on Judge0, and marks follow the weighted pass rate.
-// Teachers can switch on AI help per exam: questions without test cases are then
-// marked by AI against the teacher's marking guide, and test questions that lose
-// marks get an AI suggested mark. AI-assisted results always need teacher review.
+// Teachers can switch on AI help per exam. Coding questions then go through
+// test cases -> Judge0 -> AI, where the AI checks that the requirements are met, and
+// questions without test cases are marked by AI against the teacher's marking guide.
+// Marks given by AI, unmet requirements and failed AI checks need teacher review.
 
 const TOTAL_SUBMISSION_LIMIT = 40 * 1024 * 1024;
 const QUESTION_COLUMNS = 'question_id,question_number,question_text,max_marks,programming_language,entry_file,test_cases,marking_guide';
@@ -359,8 +360,8 @@ async function gradeAndSave({ exam, teacherId, questions, submissionId }) {
   if (!assets.length) throw fail(422, 'Submission contains no files to grade.');
 
   const switches = await loadExamSettings(exam.exam_id);
-  const aiEnabled = switches.ai_enabled && aiAvailable();
-  const result = await gradeSubmission({ questions, totalMarks: Number(exam.total_marks), assets, aiEnabled, judge0Enabled: switches.judge0_enabled });
+  // If AI is on but no longer configured, the grader flags it for review instead of skipping the step.
+  const result = await gradeSubmission({ questions, totalMarks: Number(exam.total_marks), assets, aiEnabled: switches.ai_enabled, judge0Enabled: switches.judge0_enabled });
 
   const client = await pool.connect();
   try {

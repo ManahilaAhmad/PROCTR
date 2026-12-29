@@ -172,7 +172,7 @@
         <div class="ec-tests">
           <div class="ec-between">
             <div><strong>Test cases (${q.test_cases.length})</strong>
-              <div class="ec-muted">${!hasTests ? `No test cases: ${noTests}` : state.judge0Enabled ? 'Marks follow the weight of passed tests. Use "Output contains" if students print input prompts.' : `Judge0-checking is off, so these tests are not run: ${state.aiEnabled ? 'AI reads the code and marks it against them.' : 'you will mark this question by hand.'}`}</div></div>
+              <div class="ec-muted">${!hasTests ? `No test cases: ${noTests}` : state.judge0Enabled ? `Marks follow the weight of passed tests. Use "Output contains" if students print input prompts.${state.aiEnabled ? ' AI then checks the code against the question and the requirements below.' : ''}` : `Judge0-checking is off, so these tests are not run: ${state.aiEnabled ? 'AI reads the code and marks it against them.' : 'you will mark this question by hand.'}`}</div></div>
             <button class="btn-action-secondary" data-action="add-test" data-q="${qi}">Add test case</button>
           </div>
           ${q.test_cases.map((t, ti) => `
@@ -193,8 +193,8 @@
               </div>
             </div>`).join('')}
         </div>
-        ${state.aiEnabled ? `<label class="ec-field" style="margin-top:10px;">Marking guide for AI ${hasTests && state.judge0Enabled ? '(used to suggest a mark when tests are failed)' : '(how marks are awarded)'}
-          <textarea rows="3" data-q="${qi}" data-field="marking_guide" placeholder="e.g. 2 marks: correct definition. 1 mark: a valid example.">${esc(q.marking_guide || '')}</textarea></label>` : ''}
+        ${state.aiEnabled ? `<label class="ec-field" style="margin-top:10px;">${hasTests && state.judge0Enabled ? 'Requirements for AI to check after the tests (one per line)' : 'Marking guide for AI (how marks are awarded)'}
+          <textarea rows="3" data-q="${qi}" data-field="marking_guide" placeholder="${hasTests && state.judge0Enabled ? 'e.g. Must use recursion, not a loop. The function must be named factorial.' : 'e.g. 2 marks: correct definition. 1 mark: a valid example.'}">${esc(q.marking_guide || '')}</textarea></label>` : ''}
       </div>`;
     }).join('');
 
@@ -249,9 +249,24 @@
       ${state.selected ? renderReview() : ''}`;
   }
 
+  /** The order a coding question is checked in, and which steps are on for this exam. */
+  function checkSteps() {
+    const steps = [['Test cases', true], ['Judge0 runs the code', state.judge0Enabled], ['AI checks the requirements', state.aiEnabled]];
+    return `<div class="ec-row ec-steps" aria-label="How coding questions are checked">${steps.map(([label, on], i) =>
+      `${i ? '<span aria-hidden="true">→</span>' : ''}${pill(`${i + 1}. ${label}${on ? '' : ' (off)'}`, on ? 'info' : 'muted')}`).join('')}</div>`;
+  }
+
+  function requirementsTitle(check) {
+    if (check.requirements_met) return 'AI check: all requirements met';
+    if (check.requirements_met === null) return 'AI check: no requirements were confirmed, please review';
+    return `AI check: ${check.requirements.filter(item => !item.met).length} of ${check.requirements.length} requirements not met`;
+  }
+
   function aiBox(title, result) {
     return `<div class="ec-ai">
       <strong>${esc(title)}</strong>
+      ${result.requirements?.length ? `<ul class="ec-reqs">${result.requirements.map(item => `<li>${pill(item.met ? 'Met' : 'Not met', item.met ? 'good' : 'bad')}
+        <span>${esc(item.requirement)}${item.evidence ? `<span class="ec-muted">${esc(item.evidence)}</span>` : ''}</span></li>`).join('')}</ul>` : ''}
       ${result.feedback ? `<div class="ec-muted">${esc(result.feedback)}</div>` : ''}
       ${result.strengths?.length ? `<div class="ec-muted">Strengths: ${esc(result.strengths.join('; '))}</div>` : ''}
       ${result.issues?.length ? `<div class="ec-muted">Issues: ${esc(result.issues.join('; '))}</div>` : ''}
@@ -281,7 +296,8 @@
             <pre class="ec-pre">${esc(q.word_answer.text)}</pre>
           </details>` : ''}
           ${q.ai_result ? aiBox(`AI marking: ${q.ai_result.awarded_marks} / ${q.max_marks}`, q.ai_result) : ''}
-          ${q.ai_suggestion ? aiBox(`AI suggests ${q.ai_suggestion.awarded_marks} / ${q.max_marks} (tests gave ${q.awarded_marks})`, q.ai_suggestion) : ''}
+          ${q.ai_check ? aiBox(`${requirementsTitle(q.ai_check)}${q.ai_suggestion ? ` · AI suggests ${q.ai_suggestion.awarded_marks} / ${q.max_marks} (${q.passed_count} of ${q.total_count} tests passed)` : ''}`, q.ai_check) : ''}
+          ${q.ai_suggestion && !q.ai_check ? aiBox(`AI suggests ${q.ai_suggestion.awarded_marks} / ${q.max_marks} (tests gave ${q.awarded_marks})`, q.ai_suggestion) : ''}
           ${q.ai_error ? `<div class="ec-muted" style="color:#b42318;">AI could not check this question: ${esc(q.ai_error)}</div>` : ''}
           ${q.compile_error ? `<div class="ec-muted"><strong>Compiler output</strong></div><pre class="ec-pre">${esc(q.compile_error)}</pre>` : ''}
           ${tests}
@@ -290,6 +306,7 @@
             <input placeholder="Reason for the mark (required)" id="ec-note-${q.question_number}" style="flex:1; min-width:200px;">
             <button class="btn-action-secondary" data-action="adjust" data-qn="${q.question_number}" ${state.busy ? 'disabled' : ''}>Save mark</button>
             ${q.grading === 'ai' && q.review_required ? `<button class="btn-action-primary" data-action="approve-ai" data-qn="${q.question_number}" ${state.busy ? 'disabled' : ''}>Approve AI mark</button>` : ''}
+            ${q.grading === 'tests' && q.review_required && (q.ai_check || q.ai_error) && !q.runner_error ? `<button class="btn-action-primary" data-action="keep-test" data-qn="${q.question_number}" ${state.busy ? 'disabled' : ''}>Keep test mark</button>` : ''}
             ${q.ai_suggestion ? `<button class="btn-action-secondary" data-action="use-ai" data-qn="${q.question_number}">Use AI suggestion</button>` : ''}
           </div>` : ''}
         </div>`;
@@ -331,7 +348,7 @@
     aiSwitch.classList.toggle('disabled', aiToggle.disabled);
     aiSwitch.title = !available
       ? 'AI-checking is unavailable: GEMINI_API_KEY is not set in backend/.env.'
-      : 'AI-checking for this exam: AI marks written questions using your marking guide and suggests marks when tests fail. Student files are sent to the AI service; every AI mark needs your approval.';
+      : "AI-checking for this exam: after Judge0 runs the tests, AI checks that the code meets the question's requirements. It also marks written questions using your guide. Student files are sent to the AI service; anything it flags needs your approval.";
   }
 
   aiToggle?.addEventListener('change', () => {
@@ -374,6 +391,7 @@
           <button class="${state.tab === 'questions' ? 'btn-action-primary' : 'btn-action-secondary'}" data-action="tab" data-tab="questions">1. Questions &amp; test cases</button>
           <button class="${state.tab === 'submissions' ? 'btn-action-primary' : 'btn-action-secondary'}" data-action="tab" data-tab="submissions">2. Check submissions (${state.submissions.length})</button>
         </div>` : ''}
+        ${current ? checkSteps() : ''}
         ${runnerNote}
       </div>
       <div style="margin-top:18px;">${current ? (state.tab === 'questions' ? renderQuestions() : renderSubmissions()) : ''}</div>`;
@@ -514,12 +532,13 @@
       });
       return;
     }
-    if (action === 'adjust' || action === 'approve-ai') {
+    if (action === 'adjust' || action === 'approve-ai' || action === 'keep-test') {
       const qn = Number(button.dataset.qn);
-      const approving = action === 'approve-ai';
+      const approving = action !== 'adjust';
       const current = state.selected.question_results.find(q => Number(q.question_number) === qn);
       const mark = approving ? current.awarded_marks : document.getElementById(`ec-mark-${qn}`)?.value;
-      const note = approving ? 'Teacher approved the AI mark.' : (document.getElementById(`ec-note-${qn}`)?.value || '');
+      const note = action === 'approve-ai' ? 'Teacher approved the AI mark.'
+        : action === 'keep-test' ? 'Teacher kept the test mark after reviewing the AI check.' : (document.getElementById(`ec-note-${qn}`)?.value || '');
       task(async () => {
         const data = await api(`/exams/${state.examId}/evaluations/${state.selected.evaluation_id}/adjust`, {
           method: 'POST', body: JSON.stringify({ question_number: qn, adjusted_marks: Number(mark), teacher_notes: note }),

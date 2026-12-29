@@ -2,11 +2,12 @@ import sys
 import os
 import json
 import time
+import queue
 import shutil
+import hashlib
 import threading
 from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler
-from python_sensors.config import VIOLATION_CODES
 
 LOG_DIR = r"C:\PROCTR_Exams\offline_logs" if sys.platform == "win32" else os.path.expanduser("~/PROCTR_Exams/offline_logs")
 BACKUP_DIR = r"C:\PROCTR_Exams\backups" if sys.platform == "win32" else os.path.expanduser("~/PROCTR_Exams/backups")
@@ -33,264 +34,316 @@ def _write_fs_log_file(record: dict):
         return None
 
 
-def _backup_file(file_path):
-    """Creates a shadow copy of approved submission/starter file in BACKUP_DIR."""
-    try:
-        os.makedirs(BACKUP_DIR, exist_ok=True)
-        filename = os.path.basename(file_path)
-        # Skip temporary Office files
-        if filename.startswith("~$") or filename.startswith("~WRL") or filename.endswith(".tmp"):
-            return None
-        dest_backup = os.path.join(BACKUP_DIR, filename)
-        if os.path.exists(file_path):
-            time.sleep(0.02)
-            shutil.copy2(file_path, dest_backup)
-            return dest_backup
-    except Exception as e:
-        pass
-    return None
-
-
-def _restore_file_from_backup(file_path):
-    """Restores deleted approved file back to workspace from shadow backup."""
-    try:
-        filename = os.path.basename(file_path)
-        src_backup = os.path.join(BACKUP_DIR, filename)
-        if os.path.exists(src_backup):
-            time.sleep(0.05)
-            shutil.copy2(src_backup, file_path)
-            return True
-    except Exception as e:
-        print(f"[FSWatcher] File restoration failed for {file_path}: {e}")
-    return False
-
-
 def is_office_temp_file(filename):
-    """Returns True if filename is an internal temporary Office swap file (~$doc.docx, ~WRL0001.tmp) or SQLite system file."""
+    """Returns True for Microsoft Office swap files (~$doc.docx, ~WRL0001.tmp) and other temp files."""
     fn = filename.lower()
-    if fn.startswith("~$") or fn.startswith("~wrl") or fn.startswith("~wrf") or fn.startswith("~wrd") or fn.endswith(".tmp"):
-        return True
-    if fn.endswith("-journal") or fn.endswith("-wal") or fn.endswith("-shm") or fn.endswith(".db"):
-        return True
-    return False
+    return fn.startswith(("~$", "~wrl", "~wrf", "~wrd")) or fn.endswith(".tmp")
+
+
+# Written into the exam folder by the PROCTR exam editor, not by the student.
+PROCTR_FILES = {".proctr_ide_events.jsonl"}
+
+SETTLE_SECONDS = 0.5        # wait for a burst of file events to finish
+MAX_BATCH_SECONDS = 3.0     # but never hold a batch longer than this
+OLD_FILE_SECONDS = 5.0      # a "new" file whose own dates are older than this was copied in
+MAX_HASH_BYTES = 50 * 1024 * 1024
+
+
+def _key(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def _is_under(path, folder):
+    return path == folder or path.startswith(folder + os.sep)
 
 
 class ExamFileEventHandler(FileSystemEventHandler):
     """
-    Event handler for watchdog file system events.
-    Rules:
-    1. Editing and Saving Microsoft Word submission files is 100% PERMITTED (Office temp swap files handled seamlessly).
-    2. Renaming pre-uploaded Submission File is PERMITTED (updates manifest dynamically & updates shadow backup).
-    3. Deleting pre-uploaded Submission File or Starter Code is FORBIDDEN (AUTO-RESTORES file from backup & flags H4b).
-    4. Creating or pasting NEW unauthorized files is FORBIDDEN (AUTO-DELETES file from disk & flags H4b).
+    Checks changes in the student's exam folder (H4b).
+
+    The folder is where students write and compile their code, so creating,
+    editing, renaming and deleting their own files is allowed. Reported:
+
+    1. A protected file (the teacher's starter code) is deleted. It is restored.
+    2. A file is brought in from outside the exam folder. Windows keeps the
+       original dates when a file is copied or moved, so a file that appears
+       with old dates was not written here. Copies of files already in the
+       exam folder are recognised by their content and allowed. The file is
+       reported but never deleted, because it could be the student's own work.
+
+    Events are queued and checked together after a short pause, so that an
+    editor's save (delete + write) or a move between folders (delete + create)
+    is judged by its final result.
     """
 
-    def __init__(self, callback_on_violation, initial_manifest=None):
+    def __init__(self, callback_on_violation, workspace_path):
         super().__init__()
         self.callback = callback_on_violation
-        self.initial_manifest = set(os.path.abspath(f).lower() for f in (initial_manifest or []))
-        self.last_event_time = 0
+        self.root = os.path.abspath(workspace_path)
+        # One backup folder per exam folder, so equal file names never mix.
+        folder_id = hashlib.sha256(_key(self.root).encode("utf-8")).hexdigest()[:16]
+        self.backup_root = os.path.join(BACKUP_DIR, folder_id)
+        self.protected = {}        # key -> path as written on disk
+        self.known_hashes = set()  # content seen in the exam folder
+        self.known_paths = set()   # files seen in the exam folder
+        self.lock = threading.RLock()
+        self.events = queue.Queue()
+        self.thread = None
 
+    # ── Watchdog callbacks: only queue, never block the observer ──────────
     def on_created(self, event):
-        if event.is_directory:
-            return
-        self._evaluate_file_event(event.src_path, "CREATED")
+        self.events.put(("created", event.src_path, None, event.is_directory))
 
     def on_modified(self, event):
-        if event.is_directory:
-            return
-        abs_p = os.path.abspath(event.src_path).lower()
-        if abs_p in self.initial_manifest:
-            # Re-backup updated submission content when student saves
-            _backup_file(event.src_path)
+        if not event.is_directory:
+            self.events.put(("modified", event.src_path, None, False))
 
     def on_deleted(self, event):
-        if event.is_directory:
-            return
-        self._evaluate_file_event(event.src_path, "DELETED")
+        # Windows cannot say whether a deleted path was a folder.
+        self.events.put(("deleted", event.src_path, None, event.is_directory))
 
     def on_moved(self, event):
-        if event.is_directory:
-            return
-        
-        new_filename = os.path.basename(event.dest_path)
-        if is_office_temp_file(new_filename) or is_office_temp_file(os.path.basename(event.src_path)):
-            # Ignore Microsoft Word internal swap file renames (~WRL0001.tmp)
-            return
+        self.events.put(("moved", event.src_path, event.dest_path, event.is_directory))
 
-        old_path = os.path.abspath(event.src_path).lower()
-        new_path = os.path.abspath(event.dest_path).lower()
-        
-        # If student renames pre-uploaded submission file (e.g. Submission.docx -> Ali_2021-CS-105.docx)
-        if old_path in self.initial_manifest:
-            self.initial_manifest.remove(old_path)
-            self.initial_manifest.add(new_path)
-            
-            # Create new shadow backup for renamed file
-            _backup_file(event.dest_path)
-            
-            now_time = time.strftime("%H:%M:%S")
-            old_name = os.path.basename(event.src_path)
-            new_name = os.path.basename(event.dest_path)
-            print(f"✏️ [FILE RENAME APPROVED] at time {now_time} Student renamed submission file '{old_name}' to '{new_name}'")
-            return
+    # ── Lifecycle ─────────────────────────────────────────────────────────
+    def start(self):
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
 
-        self._evaluate_file_event(event.dest_path, "MOVED")
+    def stop(self):
+        if self.thread:
+            self.events.put(None)
+            self.thread.join(timeout=5)
+            self.thread = None
 
-    def _evaluate_file_event(self, file_path, action):
-        filename = os.path.basename(file_path)
-        
-        # Ignore internal system & temporary Office swap files (~$doc.docx, ~WRL0001.tmp)
-        if filename in ["proctr_local_events.db", "violations_backup.jsonl"] or filename.startswith("."):
-            return
-        if is_office_temp_file(filename):
-            return
-
-        # Throttle rapid duplicate events
-        now = time.time()
-        if now - self.last_event_time < 0.6:
-            return
-        self.last_event_time = now
-
-        now_time = time.strftime("%H:%M:%S")
-        full_date = time.strftime("%Y-%m-%d %H:%M:%S")
-        abs_path = os.path.abspath(file_path).lower()
-
-        # Check if file is in pre-uploaded safe manifest
-        is_preapproved = abs_path in self.initial_manifest
-        is_unauthorized_new_file = (action in ("CREATED", "MOVED") and not is_preapproved)
-        is_unauthorized_deletion = (action == "DELETED" and is_preapproved)
-
-        file_deleted_by_proctr = False
-        file_restored_by_proctr = False
-
-        if is_unauthorized_new_file:
-            # Auto-delete unauthorized file created/pasted by student
-            try:
-                if os.path.exists(file_path):
-                    time.sleep(0.05)
-                    os.remove(file_path)
-                    file_deleted_by_proctr = True
-            except Exception as e:
-                print(f"⚠️ Could not auto-delete unauthorized file {filename}: {e}")
-
-            formatted_log = (
-                f"at time {now_time} Unauthorized file '{filename}' was created/pasted "
-                f"in workspace. Action Taken: {'AUTO-DELETED BY PROCTR & FLAGGED' if file_deleted_by_proctr else 'FLAGGED'}"
-            )
-            code = "H4b"
-            title = "Unauthorized File Creation / Import"
-            severity = "CRITICAL"
-
-        elif is_unauthorized_deletion:
-            # Auto-restore deleted approved submission file from shadow backup
-            file_restored_by_proctr = _restore_file_from_backup(file_path)
-
-            formatted_log = (
-                f"at time {now_time} Student attempted unauthorized DELETION of approved "
-                f"submission file '{filename}'. Action Taken: "
-                f"{'AUTO-RESTORED FROM BACKUP BY PROCTR & FLAGGED' if file_restored_by_proctr else 'FLAGGED'}"
-            )
-            code = "H4b"
-            title = "Unauthorized Submission File Deletion"
-            severity = "CRITICAL"
-
-        else:
-            formatted_log = f"at time {now_time} Workspace File Event [{action}]: {filename}"
-            code = "H4b"
-            title = "Workspace File Activity"
-            severity = "LOW" if is_preapproved else "MEDIUM"
-
-        print(f"\n{'='*75}")
-        print(f"🚨 [{title.upper()} — {code}]")
-        print(f"   {formatted_log}")
-        print(f"   File Path : {file_path}")
-        print(f"   Approved  : {'YES (Pre-uploaded Submission/Starter File)' if is_preapproved else 'NO (Unauthorized File)'}")
-        if file_restored_by_proctr:
-            print(f"   ♻️ [PROCTR RESTORE] Approved submission file '{filename}' was automatically restored to workspace!")
-        print(f"{'='*75}\n")
-
-        json_record = {
-            "timestamp": full_date,
-            "time_str": now_time,
-            "violation_code": code,
-            "severity": severity,
-            "filename": filename,
-            "file_path": file_path,
-            "is_preapproved": is_preapproved,
-            "auto_deleted": file_deleted_by_proctr,
-            "auto_restored": file_restored_by_proctr,
-            "action": action,
-            "formatted_log": formatted_log
-        }
-        log_path = _write_fs_log_file(json_record)
-        if log_path:
-            print(f"📁 Forensic Log Saved → {log_path}\n")
-
-        if self.callback and (is_unauthorized_new_file or is_unauthorized_deletion):
-            try:
-                self.callback(
-                    code=code,
-                    title=title,
-                    severity=severity,
-                    description=formatted_log,
-                    detected_value=formatted_log
-                )
-            except TypeError:
+    def _run(self):
+        running = True
+        while running:
+            item = self.events.get()
+            batch, deadline = [], time.monotonic() + MAX_BATCH_SECONDS
+            while True:
+                if item is None:
+                    running = False
+                    break
+                batch.append(item)
+                wait = min(SETTLE_SECONDS, deadline - time.monotonic())
+                if wait <= 0:
+                    break
                 try:
-                    self.callback(code, formatted_log)
-                except Exception:
-                    pass
+                    item = self.events.get(timeout=wait)
+                except queue.Empty:
+                    break
+            if batch:
+                try:
+                    with self.lock:
+                        self._process(batch)
+                except Exception as e:
+                    print(f"[FSWatcher] Could not check file changes: {e}")
+
+    # ── Baseline and protected files ──────────────────────────────────────
+    def add_existing_files(self, protect=False):
+        """Remembers what is already in the folder, e.g. after a student rejoins."""
+        with self.lock:
+            for path in self._files_under(self.root):
+                self._remember(path)
+            if protect:
+                self.protect_files(list(self._files_under(self.root)))
+            return len(self.known_paths)
+
+    def protect_files(self, paths):
+        """Marks files as protected and keeps a backup of each."""
+        with self.lock:
+            for path in paths:
+                full = os.path.abspath(path)
+                if _is_under(_key(full), _key(self.root)) and os.path.isfile(full) and not self._ignored(full):
+                    self.protected[_key(full)] = full
+                    self._remember(full)
+                    self._backup(full)
+            return len(self.protected)
+
+    # ── Checks ────────────────────────────────────────────────────────────
+    def _process(self, batch):
+        now = time.time()
+        appeared, touched, deleted = {}, {}, {}
+        for action, path, dest, is_directory in batch:
+            if action == "moved":
+                self._follow_rename(path, dest)
+                path = dest
+            if action == "deleted":
+                deleted[_key(path)] = os.path.abspath(path)
+                continue
+            files = self._files_under(path) if is_directory else [path]
+            for file_path in files:
+                if not self._ignored(file_path):
+                    (appeared if action == "created" else touched)[_key(file_path)] = os.path.abspath(file_path)
+
+        # Restores come from the last saved version, so back up edits first.
+        imported = []
+        for key, path in appeared.items():
+            if self._was_brought_in(key, path, now):
+                imported.append(path)
+        for key, path in {**appeared, **touched}.items():
+            self._remember(path)
+            if key in self.protected and os.path.isfile(path):
+                self._backup(path)
+
+        lost = [key for key, path in self.protected.items()
+                if not os.path.exists(path) and any(_is_under(key, folder) for folder in deleted)]
+        moved_hashes = {self._hash(path) for key, path in appeared.items() if key not in self.protected}
+        reported = []
+        restored_all = True
+        for key in lost:
+            path = self.protected[key]
+            backup = self._backup_path(path)
+            backup_hash = self._hash(backup)
+            restored = self._restore(path)
+            # Moving starter code elsewhere in the exam folder is normal work:
+            # put the original back, but do not report it.
+            if restored and backup_hash and backup_hash in moved_hashes:
+                continue
+            reported.append(path)
+            restored_all = restored_all and restored
+
+        if reported:
+            result = "restored automatically" if restored_all else "could not be restored"
+            self._report("Starter File Deleted", "CRITICAL", "DELETED", reported,
+                         f"Student deleted protected starter file(s): {self._names(reported)}. Files were {result}.")
+        if imported:
+            self._report("File Brought In From Outside", "CRITICAL", "IMPORTED", imported,
+                         f"File(s) copied into the exam folder from outside it: {self._names(imported)}.")
+
+    def _was_brought_in(self, key, path, now):
+        if key in self.protected or key in self.known_paths:
+            return False
+        try:
+            info = os.stat(path)
+        except OSError:
+            return False  # already gone again
+        if info.st_size == 0 or min(info.st_mtime, info.st_ctime) >= now - OLD_FILE_SECONDS - MAX_BATCH_SECONDS:
+            return False
+        return self._hash(path) not in self.known_hashes
+
+    def _follow_rename(self, source, destination):
+        old, new = _key(source), _key(destination)
+        for key in [k for k in self.known_paths if _is_under(k, old)]:
+            self.known_paths.discard(key)
+            self.known_paths.add(new + key[len(old):])
+        for key in [k for k in self.protected if _is_under(k, old)]:
+            path = os.path.abspath(destination) + self.protected.pop(key)[len(os.path.abspath(source)):]
+            self.protected[_key(path)] = path
+            self._backup(path)
+
+    # ── Helpers ───────────────────────────────────────────────────────────
+    def _ignored(self, path):
+        name = os.path.basename(path)
+        return name.lower() in PROCTR_FILES or is_office_temp_file(name)
+
+    def _files_under(self, folder):
+        for current, _, files in os.walk(folder):
+            for name in files:
+                path = os.path.join(current, name)
+                if not self._ignored(path):
+                    yield path
+
+    def _remember(self, path):
+        digest = self._hash(path)
+        if digest:
+            self.known_hashes.add(digest)
+            self.known_paths.add(_key(path))
+
+    def _hash(self, path):
+        """Content fingerprint, or None if the file is missing, empty, huge or locked."""
+        for attempt in range(3):
+            try:
+                if not 0 < os.path.getsize(path) <= MAX_HASH_BYTES:
+                    return None
+                digest = hashlib.sha256()
+                with open(path, "rb") as f:
+                    for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                return digest.hexdigest()
+            except PermissionError:
+                time.sleep(0.1)  # still being written
+            except OSError:
+                return None
+        return None
+
+    def _backup_path(self, path):
+        return os.path.join(self.backup_root, os.path.relpath(path, self.root))
+
+    def _backup(self, path):
+        target = self._backup_path(path)
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copy2(path, target)
+        except OSError as e:
+            print(f"[FSWatcher] Could not back up {path}: {e}")
+
+    def _restore(self, path):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            shutil.copy2(self._backup_path(path), path)
+            return True
+        except OSError as e:
+            print(f"[FSWatcher] Could not restore {path}: {e}")
+            return False
+
+    def _names(self, paths):
+        names = [os.path.relpath(path, self.root) for path in paths[:5]]
+        return ", ".join(names) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+
+    def _report(self, title, severity, action, paths, description):
+        now_time = time.strftime("%H:%M:%S")
+        _write_fs_log_file({
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "time_str": now_time,
+            "violation_code": "H4b",
+            "severity": severity,
+            "action": action,
+            "files": paths,
+            "formatted_log": f"at time {now_time} {description}",
+        })
+        if self.callback:
+            self.callback(
+                code="H4b",
+                title=title,
+                severity=severity,
+                description=description,
+                detected_value=self._names(paths),
+                event_key=f"H4b:{action}:{time.time()}",
+            )
 
 
 class FileSystemWatcher:
     """
-    Sensor 4: Workspace Safe-Zone & File System Integrity Watcher (H4b Violation)
-    
-    Rules:
-    - Pre-uploaded Word submission files & Teacher Starter Code are SAFE & SHADOW BACKED UP.
-    - Editing and Saving Word submission files is PERMITTED & auto-backed up on save.
-    - Renaming Submission file (e.g. Submission.docx -> Ali_2021-CS-105.docx) is PERMITTED.
-    - Deleting Submission file or Starter Code is FORBIDDEN -> AUTO-RESTORES file from shadow backup & flags H4b!
-    - Strict Zero-New-File Policy: Auto-deletes any unauthorized new file created or pasted in workspace.
+    Sensor 4: Exam Folder File Watcher (H4b Violation).
+    See ExamFileEventHandler for the rules. protect_existing=True also protects
+    the files that are already in the folder when the watcher starts.
     """
 
-    def __init__(self, workspace_path, callback_on_violation=None):
+    def __init__(self, workspace_path, callback_on_violation=None, protect_existing=False):
         self.workspace_path = workspace_path
-        self.callback = callback_on_violation
+        self.protect_existing = protect_existing
         self.observer = None
-        self.running = False
-        self.initial_manifest = set()
+        self.handler = ExamFileEventHandler(callback_on_violation, workspace_path)
 
-    def scan_initial_manifest(self):
-        """Builds fingerprint & shadow backups of initial starter code and pre-uploaded Word submission files."""
-        self.initial_manifest.clear()
-        if os.path.exists(self.workspace_path):
-            for root, _, files in os.walk(self.workspace_path):
-                for f in files:
-                    if not is_office_temp_file(f):
-                        full_p = os.path.abspath(os.path.join(root, f))
-                        self.initial_manifest.add(full_p)
-                        # Create shadow backup of approved file
-                        _backup_file(full_p)
-        print(f"[FS Sensor] Pre-exam manifest scanned: {len(self.initial_manifest)} approved files recorded & backed up.")
+    def protect_files(self, paths):
+        count = self.handler.protect_files(paths)
+        print(f"[FS Sensor] {count} starter file(s) protected.")
 
     def start(self):
-        """Starts watchdog observer on exam workspace directory."""
-        if not os.path.exists(self.workspace_path):
-            os.makedirs(self.workspace_path, exist_ok=True)
-
-        self.scan_initial_manifest()
-
-        event_handler = ExamFileEventHandler(self.callback, self.initial_manifest)
+        """Starts watching the exam folder."""
+        os.makedirs(self.workspace_path, exist_ok=True)
+        existing = self.handler.add_existing_files(protect=self.protect_existing)
+        self.handler.start()
         self.observer = Observer()
-        self.observer.schedule(event_handler, path=self.workspace_path, recursive=True)
+        self.observer.schedule(self.handler, path=self.workspace_path, recursive=True)
         self.observer.start()
-        self.running = True
-        print(f"[FS Sensor] Monitoring workspace path: {self.workspace_path}")
+        print(f"[FS Sensor] Monitoring exam folder: {self.workspace_path} ({existing} existing file(s))")
 
     def stop(self):
-        if self.observer and self.running:
+        if self.observer:
             self.observer.stop()
             self.observer.join()
-            self.running = False
+            self.observer = None
+            self.handler.stop()

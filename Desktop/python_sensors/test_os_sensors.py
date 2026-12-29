@@ -254,17 +254,17 @@ def test_workspace_file_protection():
     print("-" * 75)
     print("How to Test Real-Time File Rules:")
     print("  1. RENAME TEST: Open File Explorer -> Rename 'Submission_Document.docx' to 'Ali_Submission.docx'")
-    print("     👉 Output: ✏️ [FILE RENAME APPROVED] (Allowed & Manifest Updated)")
+    print("     👉 Output: nothing is reported (renaming is allowed)")
     print()
     print("  2. FILE CREATION / PASTE TEST: Create 'cheat.txt' or paste any file inside 'Test_Submission'")
-    print("     👉 Output: 🚨 [UNAUTHORIZED FILE CREATION — H4b] -> AUTO-DELETED BY PROCTR!")
+    print("     👉 Output: a new 'cheat.txt' is allowed; a file copied from another folder is reported as H4b (not deleted)")
     print()
     print("  3. DELETION TEST: Try deleting 'Ali_Submission.docx'")
-    print("     👉 Output: 🚨 [UNAUTHORIZED SUBMISSION FILE DELETION — H4b] -> FLAGGED!")
+    print("     👉 Output: the file is restored and the deletion is reported as H4b")
     print("-" * 75)
     print("\nStarting File System Watcher...\n")
 
-    fs_watcher = FileSystemWatcher(workspace_path=test_dir, callback_on_violation=sample_violation_callback)
+    fs_watcher = FileSystemWatcher(workspace_path=test_dir, callback_on_violation=sample_violation_callback, protect_existing=True)
     fs_watcher.start()
 
     try:

@@ -12,7 +12,7 @@
 </head>
 <body>
 
-  <!-- â”€â”€â”€ LOGIN VIEW â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
+  <!-- ─── LOGIN VIEW ─────────────────────────────────── -->
   <div id="view-login" class="view active">
     <div class="login-bg">
       <span class="login-float-ball login-float-ball-one" aria-hidden="true"></span>
@@ -27,13 +27,11 @@
             <div><div class="desktop-login-brand-name">PROCTR</div><div class="desktop-login-brand-sub">Secure Lab Exams</div></div>
           </div>
           <div class="login-brand-content">
-            <div class="login-hero-row">
-              <div class="login-hero-copy">
-                <h1>Secure,<br /><span>Smarter,<br />Exams.</span></h1>
-                <p>Set up exams, monitor live sessions, and manage submissions securely.</p>
-              </div>
-              <img class="login-illustration" src="assets/login-illustration-transparent.png" alt="Illustration of a secure exam workspace" />
+            <div class="login-hero-copy">
+              <h1>Secure,<br /><span>Smarter,<br />Exams.</span></h1>
+              <p>Set up exams, monitor live sessions, and manage submissions securely.</p>
             </div>
+            <img class="login-illustration" src="assets/login-illustration-transparent.png" alt="Illustration of a secure exam workspace" />
             <div class="login-feature-list" aria-label="Platform benefits">
               <div class="login-feature"><span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 20 6v5c0 5-3.4 8.2-8 10-4.6-1.8-8-5-8-10V6l8-3Z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg></span><div><strong>Secure</strong><small>Protected &amp; reliable</small></div></div>
               <div class="login-feature"><span aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 5.8M17 14a5 5 0 0 1 3.5 4.8"/></svg></span><div><strong>Easy Setup</strong><small>Create &amp; manage exams</small></div></div>
@@ -93,7 +91,7 @@
     </div>
   </div>
 
-  <!-- â”€â”€â”€ STUDENT DASHBOARD VIEW â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
+  <!-- ─── STUDENT DASHBOARD VIEW ────────────────────── -->
   <div id="view-student" class="view">
     <div class="app-shell">
       <!-- Sidebar -->
@@ -139,7 +137,7 @@
       <!-- Main Content -->
       <main class="main-content">
 
-        <!-- â”€â”€ DASHBOARD SECTION â”€â”€ -->
+        <!-- ── DASHBOARD SECTION ── -->
         <section id="section-s-dashboard" class="content-section active">
           <div class="page-header">
             <div>
@@ -259,7 +257,7 @@
             </div>
           </div>
 
-          <!-- 5-Minute Warning Banner (hidden by default, shown when â‰¤5 mins remain) -->
+          <!-- 5-Minute Warning Banner (hidden by default, shown when ≤5 mins remain) -->
           <div id="five-min-warning" style="display:none; background:linear-gradient(135deg,#fef9c3,#fef3c7); border:2px solid #f59e0b; border-radius:12px; padding:14px 20px; margin-bottom:18px; display:none; align-items:center; gap:14px; animation: pulse-warning 1.5s ease-in-out infinite;">
             <div>
               <div style="font-size:14px; font-weight:800; color:#92400e;">Only 5 Minutes Remaining!</div>
@@ -322,7 +320,7 @@
           </div>
         </section>
 
-        <!-- â”€â”€ PROFILE SECTION â”€â”€ -->
+        <!-- ── PROFILE SECTION ── -->
         <section id="section-s-profile" class="content-section">
           <div class="page-header">
             <div>
@@ -415,7 +413,7 @@
 
         </section>
 
-        <!-- â”€â”€ SUBMITTED WORK (viewer, not a submit action) â”€â”€ -->
+        <!-- ── SUBMITTED WORK (viewer, not a submit action) ── -->
         <section id="section-s-submission" class="content-section">
           <div class="page-header">
             <div>
@@ -432,7 +430,7 @@
     </div>
   </div>
 
-  <!-- â”€â”€â”€ TEACHER DASHBOARD VIEW â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
+  <!-- ─── TEACHER DASHBOARD VIEW ─────────────────────── -->
   <div id="view-teacher" class="view">
     <div class="app-shell">
       <!-- Sidebar -->
@@ -588,7 +586,7 @@
             <div style="font-size:13px; font-weight:800; color:var(--navy);">
               Filtered Inspection: <span id="filter-student-name" style="color:var(--teal);">--</span>
             </div>
-            <button type="button" id="clear-student-filter-inline" style="font-size:11px; color:var(--grey-600); cursor:pointer; font-weight:700; border:0; background:none;">âœ&#x2022; Clear Filter</button>
+            <button type="button" id="clear-student-filter-inline" style="font-size:11px; color:var(--grey-600); cursor:pointer; font-weight:700; border:0; background:none;">&#x2715; Clear Filter</button>
           </div>
 
           <div class="feed-list" id="teacher-feed">
@@ -654,7 +652,7 @@
     </div>
   </div>
 
-  <!-- â”€â”€â”€ FILE PREVIEW MODAL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
+  <!-- ─── FILE PREVIEW MODAL ─────────────────────────── -->
   <div class="modal-overlay" id="submission-viewer-modal" style="display:none;">
     <div class="modal-card" style="width:min(1100px, 92vw); max-height:90vh; padding:0; overflow:hidden;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; padding:16px 18px; border-bottom:1px solid rgba(148,163,184,0.25); background:#f8fafc;">
@@ -668,7 +666,7 @@
     </div>
   </div>
 
-  <!-- â”€â”€â”€ CLOSE WARNING MODAL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ -->
+  <!-- ─── CLOSE WARNING MODAL ────────────────────────── -->
   <div class="modal-overlay" id="warning-modal">
     <div class="modal-card danger">
       <div class="modal-icon"></div>

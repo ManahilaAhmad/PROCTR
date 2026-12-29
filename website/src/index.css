@@ -251,7 +251,9 @@ code {
     z-index: 1000 !important;
   }
 
-  .resp-layout-container > .resp-dashboard-content {
+  /* Some pages put a <style> tag first, so match the page itself too. */
+  .resp-layout-container > .resp-sidebar + *,
+  .resp-layout-container > .resp-sidebar ~ .proctr-page-wrap {
     width: calc(100% - 236px);
     margin-left: 236px;
     min-height: 100vh;

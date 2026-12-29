@@ -3,7 +3,9 @@ import { Icon } from "../../theme/icons";
 
 const navItems = {
   admin: [
-    { id: "exam-checking", icon: Icon.check, label: "Exam Checking" },
+    { id: "exam-checking", icon: Icon.check, label: "Programming Exam Checking" },
+    { id: "live-monitor", icon: Icon.monitor, label: "Live Monitoring" },
+    { id: "exam-reports", icon: Icon.alertTriangle, label: "Integrity Reports" },
     { id: "admin-labs", icon: Icon.server, label: "Labs & Networks" },
     { id: "admin-students", icon: Icon.users, label: "Students" },
     { id: "admin-teachers", icon: Icon.userCheck, label: "Teachers" },
@@ -18,6 +20,8 @@ const navItems = {
     { id: "exam-checking", icon: Icon.check, label: "Exam Checking" },
     { id: "teacher", icon: Icon.clipboardList, label: "My Exams" },
     { id: "upload", icon: Icon.upload, label: "Upload Exam" },
+    { id: "live-monitor", icon: Icon.monitor, label: "Live Monitoring" },
+    { id: "exam-reports", icon: Icon.alertTriangle, label: "Integrity Reports" },
     { id: "__divider__", icon: null, label: "Invigilation Duty", isDivider: true },
     { id: "inv-schedule", icon: Icon.clipboard, label: "My Schedule" },
     { id: "teacher-swaps", icon: Icon.bell, label: "Swap Requests" },

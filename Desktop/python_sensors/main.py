@@ -10,6 +10,7 @@ if sys.platform == "win32":
     try:
         sys.stdout.reconfigure(encoding='utf-8')
         sys.stderr.reconfigure(encoding='utf-8')
+        sys.stdin.reconfigure(encoding='utf-8')  # Electron sends commands as UTF-8
     except Exception:
         pass
 
@@ -51,6 +52,8 @@ if __name__ == "__main__":
     parser.add_argument("--allowed_subnet", type=str, default="192.168.18.0/24", help="Allowed lab IPv4 CIDR")
     parser.add_argument("--whitelist", type=str, default="", help="Comma-separated whitelisted processes")
 
+    parser.add_argument("--workspace", type=str, default="", help="Exam folder the student works in")
+
     args = parser.parse_args()
 
     custom_whitelist = [p.strip() for p in args.whitelist.split(",") if p.strip()] if args.whitelist else None
@@ -59,7 +62,8 @@ if __name__ == "__main__":
         exam_id=args.exam_id,
         student_id=args.student_id,
         custom_whitelist=custom_whitelist,
-        allowed_subnet=args.allowed_subnet
+        allowed_subnet=args.allowed_subnet,
+        workspace_path=args.workspace or None
     )
 
     def cleanup_on_exit(sig=None, frame=None):

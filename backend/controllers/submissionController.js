@@ -240,8 +240,7 @@ export const uploadSubmission = async (req, res) => {
     // (still reads desktop_violation_log — see note at top of file)
     const violationsRes = await pool.query(
       `SELECT dvl.* FROM desktop_violation_log dvl
-       JOIN live_exam_session les ON dvl.session_id = les.live_session_id
-       WHERE les.exam_id = $1 AND dvl.student_id = $2
+       WHERE dvl.exam_id = $1 AND dvl.student_id = $2
        ORDER BY dvl.detected_at ASC`,
       [exam_id, student_id]
     ).catch(error => {

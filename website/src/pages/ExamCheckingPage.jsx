@@ -272,7 +272,7 @@ function QuestionEditor({ question, languages, comparisons, aiEnabled, judge0Ena
             <p style={styles.muted}>{!hasTests
               ? `No test cases: ${noTestsMeaning}.`
               : judge0Enabled
-                ? 'Marks = question marks × weight of passed tests ÷ total weight. Use "Output contains" if students print input prompts.'
+                ? `Marks = question marks × weight of passed tests ÷ total weight. Use "Output contains" if students print input prompts.${aiEnabled ? ' AI then checks the code against the question and the requirements below.' : ''}`
                 : `Judge0-checking is off, so these tests are not run: ${aiEnabled ? 'AI reads the code and marks it against them' : 'you will mark this question by hand'}.`}</p>
           </div>
           <Btn variant="ghost" size="sm" onClick={() => onChange({ test_cases: [...question.test_cases, blankTest(question.test_cases.length)] })}>Add test case</Btn>
@@ -285,9 +285,9 @@ function QuestionEditor({ question, languages, comparisons, aiEnabled, judge0Ena
       </div>
       {aiEnabled && (
         <label style={styles.field}>
-          Marking guide for AI {hasTests && judge0Enabled ? '(used to suggest a mark when tests are failed)' : '(how marks are awarded for this question)'}
+          {hasTests && judge0Enabled ? 'Requirements for AI to check after the tests (one per line)' : 'Marking guide for AI (how marks are awarded for this question)'}
           <textarea value={question.marking_guide || ''} onChange={e => onChange({ marking_guide: e.target.value })} style={{ ...styles.input, minHeight: 70 }}
-            placeholder={'e.g. 2 marks: correct definition. 1 mark: a valid example. 2 marks: states push is O(1).'} />
+            placeholder={hasTests && judge0Enabled ? 'e.g. Must use recursion, not a loop.\nThe function must be named factorial.' : 'e.g. 2 marks: correct definition. 1 mark: a valid example. 2 marks: states push is O(1).'} />
         </label>
       )}
     </div>
@@ -308,10 +308,46 @@ function CheckSwitch({ label, help, color, on, disabled, onToggle }) {
   );
 }
 
+/** Shows the order a coding question is checked in, and which steps are on for this exam. */
+function CheckSteps({ judge0Enabled, aiEnabled }) {
+  const steps = [['Test cases', true], ['Judge0 runs the code', judge0Enabled], ['AI checks the requirements', aiEnabled]];
+  return (
+    <div style={{ ...styles.row, gap: 8, marginTop: 10 }} aria-label="How coding questions are checked">
+      {steps.map(([label, on], index) => (
+        <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          {index > 0 && <span aria-hidden="true" style={{ color: C.grey400 }}>→</span>}
+          <span style={{ ...styles.pill(true), background: on ? C.tealLight : C.grey100, color: on ? C.navy : C.grey500 }}>{index + 1}. {label}{on ? '' : ' (off)'}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function RequirementList({ items }) {
+  if (!items?.length) return null;
+  return (
+    <ul style={{ listStyle: 'none', margin: '8px 0', padding: 0, display: 'grid', gap: 6 }}>
+      {items.map((item, index) => (
+        <li key={index} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', textAlign: 'left' }}>
+          <span style={{ ...styles.pill(item.met), flexShrink: 0 }}>{item.met ? 'Met' : 'Not met'}</span>
+          <span><span style={{ color: C.grey800 }}>{item.requirement}</span>{item.evidence && <span style={{ ...styles.muted, display: 'block', margin: 0 }}>{item.evidence}</span>}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function requirementsTitle(check) {
+  if (check.requirements_met) return 'AI check: all requirements met';
+  if (check.requirements_met === null) return 'AI check: no requirements were confirmed, please review';
+  return `AI check: ${check.requirements.filter(item => !item.met).length} of ${check.requirements.length} requirements not met`;
+}
+
 function AiBox({ title, result }) {
   return (
-    <div style={{ background: '#f4f1ff', border: '1px solid #ddd5ff', borderRadius: 9, padding: 10, fontSize: 13 }}>
+    <div style={{ textAlign: 'left', background: '#f4f1ff', border: '1px solid #ddd5ff', borderRadius: 9, padding: 10, fontSize: 13 }}>
       <strong style={{ color: '#4b3b9a' }}>{title}</strong>
+      <RequirementList items={result.requirements} />
       {result.feedback && <p style={{ ...styles.muted, color: '#3d3466' }}>{result.feedback}</p>}
       {result.strengths?.length > 0 && <p style={styles.muted}>Strengths: {result.strengths.join('; ')}</p>}
       {result.issues?.length > 0 && <p style={styles.muted}>Issues: {result.issues.join('; ')}</p>}
@@ -409,7 +445,8 @@ function EvaluationReview({ evaluation, questions, busy, integrity, mossAvailabl
               </details>
             )}
             {question.ai_result && <AiBox title={`AI marking: ${question.ai_result.awarded_marks} / ${question.max_marks}`} result={question.ai_result} />}
-            {question.ai_suggestion && <AiBox title={`AI suggests ${question.ai_suggestion.awarded_marks} / ${question.max_marks} (tests gave ${question.awarded_marks})`} result={question.ai_suggestion} />}
+            {question.ai_check && <AiBox title={`${requirementsTitle(question.ai_check)}${question.ai_suggestion ? ` · AI suggests ${question.ai_suggestion.awarded_marks} / ${question.max_marks} (${question.passed_count} of ${question.total_count} tests passed)` : ''}`} result={question.ai_check} />}
+            {question.ai_suggestion && !question.ai_check && <AiBox title={`AI suggests ${question.ai_suggestion.awarded_marks} / ${question.max_marks} (tests gave ${question.awarded_marks})`} result={question.ai_suggestion} />}
             {question.ai_error && <p style={{ ...styles.muted, color: '#b42318' }}>AI could not check this question: {question.ai_error}</p>}
             {question.compile_error && <><strong style={{ fontSize: 12, color: '#b42318' }}>Compiler output</strong><pre style={styles.pre}>{question.compile_error}</pre></>}
             {(question.test_results || []).map((test, index) => {
@@ -439,6 +476,9 @@ function EvaluationReview({ evaluation, questions, busy, integrity, mossAvailabl
                 <Btn variant="ghost" size="sm" disabled={busy}>Save mark</Btn>
                 {question.grading === 'ai' && question.review_required && (
                   <Btn variant="primary" size="sm" disabled={busy} onClick={e => { e.preventDefault(); onAdjust(question, question.awarded_marks, 'Teacher approved the AI mark.'); }}>Approve AI mark</Btn>
+                )}
+                {question.grading === 'tests' && question.review_required && (question.ai_check || question.ai_error) && !question.runner_error && (
+                  <Btn variant="primary" size="sm" disabled={busy} onClick={e => { e.preventDefault(); onAdjust(question, question.awarded_marks, 'Teacher kept the test mark after reviewing the AI check.'); }}>Keep test mark</Btn>
                 )}
                 {question.ai_suggestion && (
                   <Btn variant="ghost" size="sm" disabled={busy} onClick={e => { e.preventDefault(); fillForm(question.question_number, question.ai_suggestion.awarded_marks, 'Accepted AI suggested mark after review.'); }}>Use AI suggestion</Btn>
@@ -723,7 +763,7 @@ function TeacherExamChecking() {
       <CheckSwitch label={`AI Exam Checking (${features.ai_provider === 'ollama' ? 'Ollama' : 'Gemini'})`} color="#6d5bd0" on={aiEnabled} disabled={busy || !selectedExam || !features.ai_available} onToggle={toggleAi}
         help={features.ai_available === false
           ? 'AI-checking is unavailable: GEMINI_API_KEY is not set in backend/.env.'
-          : 'AI-checking for this exam: AI marks written questions using your marking guide and suggests marks when tests fail. Student files are sent to the AI service; every AI mark needs your approval.'} />
+          : "AI-checking for this exam: after Judge0 runs the tests, AI checks that the code meets the question's requirements. It also marks written questions using your guide. Student files are sent to the AI service; anything it flags needs your approval."} />
     </div>
   );
 
@@ -850,6 +890,7 @@ function TeacherExamChecking() {
           </div>
         )}
         {selectedExam && <div style={{ ...styles.row, marginTop: 8 }}>{tabButton('questions', '1. Questions & test cases')}{tabButton('submissions', `2. Check submissions (${submissions.length})`)}{tabButton('cheating', '3. Cheating detection')}{tabButton('marksheet', '4. Mark sheet')}</div>}
+        {selectedExam && <CheckSteps judge0Enabled={judge0Enabled} aiEnabled={aiEnabled} />}
       </Card>
 
       {selectedExam && tab === 'questions' && (

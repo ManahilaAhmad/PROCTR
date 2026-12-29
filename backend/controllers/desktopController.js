@@ -99,7 +99,9 @@ export const createLiveSession = async (req, res) => {
     //    "Create Live Session" click on a course code you've tested before
     //    would immediately flood the live feed with old historical data the
     //    moment the room opens — before any student has even joined this run.
-    await pool.query(`DELETE FROM desktop_violation_log WHERE session_id = $1`, [newLiveSessionId]).catch(() => {});
+    //    Only this exam's rows are cleared: another exam that used the same
+    //    course code keeps its violations for its post-exam report.
+    await pool.query(`DELETE FROM desktop_violation_log WHERE session_id = $1 AND exam_id IS NOT DISTINCT FROM $2::int`, [newLiveSessionId, exam_id || null]).catch(() => {});
     await pool.query(`DELETE FROM desktop_exam_session WHERE live_session_id = $1`, [newLiveSessionId]).catch(() => {});
 
     await auditSecurityEvent(req, { eventType: 'LIVE_SESSION_CREATED', outcome: 'SUCCESS', objectType: 'exam', objectId: exam_id });
@@ -548,9 +550,9 @@ export const getSessionStatus = async (req, res) => {
        FROM desktop_violation_log dvl
        LEFT JOIN student s ON dvl.student_id = s.student_id
        LEFT JOIN users u ON s.user_id = u.user_id
-       WHERE dvl.session_id = $1
+       WHERE dvl.session_id = $1 AND dvl.exam_id IS NOT DISTINCT FROM $2::int
       ORDER BY dvl.detected_at DESC`,
-      [session.live_session_id]
+      [session.live_session_id, session.exam_id]
     ).catch(() => ({ rows: [] }));
 
     const formattedViolations = (violationsRes.rows || []).map(v => ({
@@ -670,7 +672,7 @@ export const logViolation = async (req, res) => {
     // No "fall back to most recent session" — a violation that can't be tied
     // to a real, currently-running session is rejected outright.
     const sessLookup = await pool.query(
-      `SELECT live_session_id FROM live_exam_session WHERE session_code = $1 AND status = 'ACTIVE'`,
+      `SELECT live_session_id, exam_id FROM live_exam_session WHERE session_code = $1 AND status = 'ACTIVE'`,
       [resolvedSessionCode]
     );
     if (sessLookup.rows.length === 0) {
@@ -679,7 +681,7 @@ export const logViolation = async (req, res) => {
         message: `No active live session found for code "${resolvedSessionCode}" — violation discarded.`
       });
     }
-    const targetSessionId = sessLookup.rows[0].live_session_id;
+    const { live_session_id: targetSessionId, exam_id: targetExamId } = sessLookup.rows[0];
 
     // ── STRICT RESOLUTION #2: the student must have actually joined THIS
     //    session (an ACTIVE desktop_exam_session row for this live_session_id).
@@ -697,24 +699,12 @@ export const logViolation = async (req, res) => {
       });
     }
 
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS desktop_violation_log (
-        violation_id SERIAL PRIMARY KEY,
-        session_id INT,
-        student_id INT,
-        violation_code VARCHAR(20) NOT NULL,
-        title VARCHAR(255) NOT NULL,
-        description TEXT,
-        severity VARCHAR(20) DEFAULT 'HIGH',
-        detected_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-      );
-    `);
     const result = await pool.query(
       `INSERT INTO desktop_violation_log
-         (session_id, student_id, violation_code, title, description, severity)
-       VALUES ($1, $2, $3, $4, $5, $6)
+         (session_id, exam_id, student_id, violation_code, title, description, severity)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING violation_id, session_id, student_id, violation_code, title, description, severity, detected_at`,
-      [targetSessionId, student_id, violation_code, title, description || '', severity || 'HIGH']
+      [targetSessionId, targetExamId, student_id, violation_code, title, description || '', severity || 'HIGH']
     );
 
     const savedRow = result.rows[0];
@@ -742,6 +732,8 @@ export const logViolation = async (req, res) => {
       student_id: savedRow.student_id,
       reg_no: regNo,
       name: studentName,
+      exam_id: targetExamId,
+      title: savedRow.title,
       surface_title: HUMAN_MAP[savedRow.violation_code] || savedRow.title || 'Security Violation',
       description: savedRow.description || '',
       severity: savedRow.severity || 'HIGH',
