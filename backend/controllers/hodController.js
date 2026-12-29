@@ -1,6 +1,7 @@
 import pool from '../db.js';
 import { getFileUrl } from '../middleware/upload.js';
 import ensureCoordinatorTimetableSchema from '../service/coordinatorTimetableSchema.js';
+import { assignCourseTeacherAsDefaultInvigilator } from '../service/defaultInvigilator.js';
 
 async function getHodDepartmentId(req) {
   if (req.sessionUser?.role === 'admin') return null;
@@ -100,6 +101,7 @@ export const reviewExam = async (req, res) => {
                 end_time=EXCLUDED.end_time,status='Published',updated_at=NOW()
             RETURNING schedule_id
           `, [item.exam_id, item.lab_id, item.coordinator_id, item.exam_date, item.start_time, item.end_time]);
+          await assignCourseTeacherAsDefaultInvigilator(pool, schedule.rows[0].schedule_id, item.exam_id);
           await pool.query(`
             UPDATE coordinator_exam_timetable
             SET linked_exam_id=$1,linked_schedule_id=$2,updated_at=NOW()

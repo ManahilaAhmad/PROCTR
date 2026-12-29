@@ -1,10 +1,16 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, safeStorage, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, safeStorage, Tray, Menu, nativeImage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { SubmissionQueue } = require('./submissionQueue');
 const { requestJson } = require('./apiClient');
-const API_BASE = (process.env.PROCTR_API_BASE || 'http://127.0.0.1:5000/api').replace(/\/$/, '');
+const { encryptBodyForBackend, createDownloadKey } = require('./transportCrypto');
+const { installNodeTrust, installChromiumTrust } = require('./certTrust');
+const API_BASE = (process.env.PROCTR_API_BASE || 'https://127.0.0.1:5000/api').replace(/\/$/, '');
+// Trust the lab's PROCTR certificate authority for HTTPS to the backend.
+if (!installNodeTrust() && API_BASE.startsWith('https:')) {
+  console.warn('[PROCTR] config/proctr-ca.crt is missing: run "npm run make-cert" in the backend and copy the file here.');
+}
 const http = require('http');
 const https = require('https');
 const AdmZip = require('adm-zip');
@@ -22,6 +28,19 @@ const activeSubmissions = new Map();
 const signedInUsers = new Map();
 let tray;
 let quitting = false;
+
+function hasActiveStudentExam() {
+  return activeSubmissions.size > 0;
+}
+
+function showActiveExamExitBlocked(window) {
+  return dialog.showMessageBox(window || mainWindow, {
+    type: 'warning',
+    title: 'Exam in progress',
+    message: 'PROCTR cannot close while your exam session is active.',
+    detail: 'Submit your work and leave the exam environment, or wait for the invigilator to end the session.'
+  });
+}
 const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
 app.on('second-instance', () => {
@@ -103,6 +122,9 @@ function createWindow() {
       additionalArguments: [`--proctr-api-base=${API_BASE}`]
     }
   });
+  // Each window has its own session partition, so it needs the PROCTR CA trust too
+  // (the default session's trust does not apply to it).
+  installChromiumTrust(examWindow.webContents.session);
 
   // Default screen protection to FALSE on app launch (enabled only during active exam)
   mainWindow = examWindow;
@@ -117,6 +139,13 @@ function createWindow() {
     if (!navigationUrl.startsWith('file:')) event.preventDefault();
   });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  examWindow.webContents.on('before-input-event', (event, input) => {
+    const isReload = input.key === 'F5' || ((input.control || input.meta) && String(input.key).toLowerCase() === 'r');
+    if (isReload && activeSubmissions.has(examWindow.webContents.id)) {
+      event.preventDefault();
+      examWindow.webContents.send('app-close-warning');
+    }
+  });
 
   // During an active exam the student must confirm before the window closes.
   // Keep this check in the main process so it also covers Alt+F4.
@@ -124,22 +153,11 @@ function createWindow() {
     if (examWindow.__allowClose) return;
     if (activeSubmissions.has(examWindow.webContents.id) && !examWindow.__confirmedLeaveExam) {
       e.preventDefault();
-      if (examWindow.__closePromptOpen) return;
-      examWindow.__closePromptOpen = true;
-      void dialog.showMessageBox(examWindow, {
-        type: 'warning',
-        title: 'Leave the exam?',
-        buttons: ['Stay in exam', 'Close PROCTR'],
-        defaultId: 0,
-        cancelId: 0,
-        noLink: true,
-        message: 'Your exam is still in progress. Are you sure you want to close PROCTR?',
-        detail: 'If you close now, your exam ends on this PC. Your exam files as they are right now will be submitted, and any changes you have not saved will be lost. You may not be able to continue the exam. Tell your invigilator before leaving.'
-      }).then(({ response }) => {
-        if (response !== 1 || examWindow.isDestroyed()) return;
-        examWindow.__confirmedLeaveExam = true;
-        examWindow.close();
-      }).finally(() => { examWindow.__closePromptOpen = false; });
+      if (!examWindow.__activeExamCloseNotice) {
+        examWindow.__activeExamCloseNotice = true;
+        void showActiveExamExitBlocked(examWindow)
+          .finally(() => { examWindow.__activeExamCloseNotice = false; });
+      }
       return;
     }
     if (quitting) return;
@@ -170,11 +188,36 @@ function createWindow() {
   // Sensors are spawned ONLY when a student actively joins an exam workspace via start-exam-workspace.
 }
 
+// Find a real Python. A bare "python" can resolve to the Microsoft Store shortcut
+// (WindowsApps\python.exe), which runs nothing, when the app is started from a
+// terminal opened before Python was installed. Order: PROCTR_PYTHON, standard
+// per-user/system installs (newest first), then "python" from PATH.
+function resolvePython() {
+  if (process.env.PROCTR_PYTHON && fs.existsSync(process.env.PROCTR_PYTHON)) return process.env.PROCTR_PYTHON;
+  if (process.platform === 'win32') {
+    const roots = [
+      process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'Python'),
+      process.env.ProgramFiles,
+    ].filter(Boolean);
+    for (const root of roots) {
+      let dirs = [];
+      try { dirs = fs.readdirSync(root).filter(name => /^Python3\d+$/i.test(name)); } catch { continue; }
+      dirs.sort((a, b) => Number(b.slice(7)) - Number(a.slice(7)));
+      for (const dir of dirs) {
+        const exe = path.join(root, dir, 'python.exe');
+        if (fs.existsSync(exe)) return exe;
+      }
+    }
+  }
+  return process.platform === 'win32' ? 'python' : 'python3';
+}
+const PYTHON = resolvePython();
+console.log('[Electron] Python for sensors:', PYTHON);
+
 function startPythonSensors(examId, studentId, targetWebContents, securityPolicy = {}) {
   const pythonScriptPath = path.join(__dirname, 'python_sensors', 'main.py');
-  
-  // Use python executable from system path
-  pythonProcess = spawn('python', [
+
+  pythonProcess = spawn(PYTHON, [
     pythonScriptPath,
     '--exam_id', String(examId),
     '--student_id', String(studentId)
@@ -232,9 +275,15 @@ function ensureRootExamsDirectory() {
 }
 
 app.whenReady().then(() => {
+  installChromiumTrust(session.defaultSession);
   ensureRootExamsDirectory();
   submissionQueue = new SubmissionQueue({
-    directory: path.join(app.getPath('userData'), 'submission-backups'), request: requestJson,
+    directory: path.join(app.getPath('userData'), 'submission-backups'),
+    // Submissions are encrypted to the pinned backend key just before sending; the local
+    // backup stays as saved so its integrity fingerprint still matches.
+    request: (url, options = {}) => requestJson(url, options.body !== undefined && new URL(url).pathname.endsWith('/submission/upload')
+      ? { ...options, body: encryptBodyForBackend(options.body) }
+      : options),
     encodeToken: token => {
       if (!token) return null;
       if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure credential storage is unavailable. Contact the invigilator.');
@@ -256,6 +305,10 @@ app.whenReady().then(() => {
     { label: 'Open backup folder', click: () => shell.openPath(submissionQueue.directory) },
     { label: 'Retry saved submissions', click: () => { for (const job of submissionQueue.jobs.values()) job.nextRetry = 0; void flushSubmissions(); } },
     { label: 'Quit', click: async () => {
+      if (hasActiveStudentExam()) {
+        await showActiveExamExitBlocked(mainWindow);
+        return;
+      }
       try {
         for (const webContentsId of activeSubmissions.keys()) backupActiveSubmission(webContentsId);
       } catch (error) { dialog.showErrorBox('Submission was not saved', error.message); return; }
@@ -280,7 +333,8 @@ function runRestoreDefaultsSync() {
   const restoreScript = path.join(__dirname, 'python_sensors', 'restore_network_defaults.py');
   try {
     const { execSync } = require('child_process');
-    execSync(`python "${restoreScript}"`, { stdio: 'ignore', timeout: 5000 });
+    // PYTHONUTF8: the script prints emoji, which crashes on Windows' default console encoding.
+    execSync(`"${PYTHON}" "${restoreScript}"`, { stdio: 'ignore', timeout: 5000, env: { ...process.env, PYTHONUTF8: '1' } });
     console.log('[Electron] Guaranteed OS System Settings Restored to Default.');
   } catch (err) {
     console.log('[Electron Cleanup Note]:', err.message);
@@ -308,9 +362,10 @@ function postJson(urlString, bodyObj, sessionToken = null) {
     try {
       const url = new URL(urlString);
       const body = Buffer.from(JSON.stringify(bodyObj), 'utf-8');
-      const req = http.request({
+      const secure = url.protocol === 'https:';
+      const req = (secure ? https : http).request({
         hostname: url.hostname,
-        port: url.port || 80,
+        port: url.port || (secure ? 443 : 80),
         path: url.pathname + url.search,
         method: 'POST',
         headers: {
@@ -351,6 +406,63 @@ function requireExamWorkspace(candidatePath) {
   return resolved;
 }
 
+// Exam files stored encrypted are served by the backend at /api/files/<link>. They are
+// fetched here encrypted to a one-time key and checked against the pinned backend key.
+function isBackendFileUrl(urlString) {
+  try {
+    const url = new URL(urlString);
+    return url.origin === new URL(API_BASE).origin && url.pathname.startsWith('/api/files/');
+  } catch {
+    return false;
+  }
+}
+
+function sessionTokenFor(sender) {
+  const user = signedInUsers.get(sender?.id);
+  if (user?.sessionToken || user?.accessToken) return user.sessionToken || user.accessToken;
+  try {
+    if (safeStorage.isEncryptionAvailable() && fs.existsSync(sessionTokenPath())) return safeStorage.decryptString(fs.readFileSync(sessionTokenPath()));
+  } catch {}
+  return null;
+}
+
+function downloadBackendFile(urlString, sessionToken) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlString);
+    const key = createDownloadKey();
+    const request = (url.protocol === 'https:' ? https : http).get(url, {
+      timeout: 60000,
+      headers: { 'X-PROCTR-Transport-Key': key.publicKey, ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}) },
+    }, response => {
+      const chunks = [];
+      let total = 0;
+      response.on('data', chunk => {
+        total += chunk.length;
+        // 50 MB file, base64-encoded inside JSON
+        if (total > 72 * 1024 * 1024) request.destroy(new Error('Exam material exceeds the 50 MB download limit.'));
+        else chunks.push(chunk);
+      });
+      response.on('end', () => {
+        let body;
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reject(new Error(`Exam-material download failed (HTTP ${response.statusCode}).`)); }
+        if (response.statusCode < 200 || response.statusCode >= 300 || !body.encrypted) {
+          return reject(new Error(body.message || `Exam-material download failed (HTTP ${response.statusCode}).`));
+        }
+        try { resolve({ buffer: key.open(body.encrypted), filename: body.filename || null }); }
+        catch (error) { reject(error); }
+      });
+    });
+    request.on('timeout', () => request.destroy(new Error('Exam-material download timed out.')));
+    request.on('error', reject);
+  });
+}
+
+/** Downloads an exam file: encrypted from the backend, or from an approved HTTPS cloud URL. */
+async function fetchExamFile(sender, urlString) {
+  if (isBackendFileUrl(urlString)) return downloadBackendFile(urlString, sessionTokenFor(sender));
+  return { buffer: await downloadBuffer(urlString), filename: null };
+}
+
 function downloadBuffer(urlString, redirectsLeft = 5) {
   return new Promise((resolve, reject) => {
     let parsedUrl;
@@ -359,7 +471,7 @@ function downloadBuffer(urlString, redirectsLeft = 5) {
       const hostname = parsedUrl.hostname.toLowerCase();
       const allowedCloudinaryHost = hostname === 'res.cloudinary.com' || hostname.endsWith('.cloudinary.com') || hostname.endsWith('.cloudinary.net');
       const allowedSupabaseObject = hostname.endsWith('.supabase.co') && parsedUrl.pathname.startsWith('/storage/v1/object/sign/');
-      if (parsedUrl.protocol !== 'https:' || (!allowedCloudinaryHost && !allowedSupabaseObject)) throw new Error('Starter code must use an approved HTTPS cloud storage URL.');
+      if (parsedUrl.protocol !== 'https:' || (!allowedCloudinaryHost && !allowedSupabaseObject)) throw new Error('Exam material must use an approved HTTPS cloud storage URL.');
     } catch (error) {
       reject(error);
       return;
@@ -371,18 +483,18 @@ function downloadBuffer(urlString, redirectsLeft = 5) {
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         response.resume();
-        return reject(new Error(`Starter-code download failed (HTTP ${response.statusCode}).`));
+        return reject(new Error(`Exam-material download failed (HTTP ${response.statusCode}).`));
       }
       const chunks = [];
       let total = 0;
       response.on('data', chunk => {
         total += chunk.length;
-        if (total > 50 * 1024 * 1024) request.destroy(new Error('Starter-code package exceeds the 50 MB download limit.'));
+        if (total > 50 * 1024 * 1024) request.destroy(new Error('Exam material exceeds the 50 MB download limit.'));
         else chunks.push(chunk);
       });
       response.on('end', () => resolve(Buffer.concat(chunks)));
     });
-    request.on('timeout', () => request.destroy(new Error('Starter-code download timed out.')));
+    request.on('timeout', () => request.destroy(new Error('Exam-material download timed out.')));
     request.on('error', reject);
   });
 }
@@ -436,7 +548,13 @@ function getMacAddress() {
   return '00:00:00:00:00:00';
 }
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (hasActiveStudentExam() && !quitting) {
+    event.preventDefault();
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send('app-close-warning');
+    void showActiveExamExitBlocked(mainWindow);
+    return;
+  }
   for (const webContentsId of activeSubmissions.keys()) {
     try { backupActiveSubmission(webContentsId); } catch { /* Normal close reports errors; forced shutdown cannot be blocked reliably. */ }
   }
@@ -494,11 +612,13 @@ ipcMain.handle('start-exam-workspace', async (event, { examId, studentId, submis
     // Create course workspace directory tree and Submissions folder
     const submissionsPath = path.join(workspacePath, 'Submissions');
     const starterPath = path.join(workspacePath, 'starter_code');
+    const questionPaperPath = path.join(workspacePath, 'QuestionPaper');
     const logsPath = path.join(workspacePath, 'logs');
 
     fs.mkdirSync(workspacePath, { recursive: true });
     fs.mkdirSync(submissionsPath, { recursive: true });
     fs.mkdirSync(starterPath, { recursive: true });
+    fs.mkdirSync(questionPaperPath, { recursive: true });
     fs.mkdirSync(logsPath, { recursive: true });
 
     // Restart Python sensor engine ONLY for Student sessions
@@ -581,6 +701,39 @@ ipcMain.handle('launch-proctr-vscode', async (event, { workspacePath, sessionCod
   }
 });
 
+// A real file extension is short and alphanumeric. Signed link tokens contain a dot
+// ("<payload>.<signature>"), which path.extname would otherwise mistake for an extension.
+const realExtension = name => {
+  const ext = path.extname(String(name || ''));
+  return /^\.[a-z0-9]{1,5}$/i.test(ext) ? ext.toLowerCase() : '';
+};
+
+function sniffExtension(buffer) {
+  if (!buffer || buffer.length < 4) return '';
+  if (buffer.subarray(0, 4).toString('latin1') === '%PDF') return '.pdf';
+  if (buffer[0] === 0x50 && buffer[1] === 0x4b) {
+    // Word files are ZIP archives that contain word/document.xml.
+    return buffer.includes(Buffer.from('word/document.xml')) ? '.docx' : '.zip';
+  }
+  return '';
+}
+
+/** Picks a readable local file name for a downloaded exam file, never the link token. */
+function examFileName({ originalName, serverFilename, fileUrl, buffer, fallback }) {
+  let urlSegment = '';
+  try { urlSegment = decodeURIComponent(new URL(fileUrl).pathname.split('/').pop() || ''); } catch {}
+  let name = path.basename(String(originalName || ''));
+  // The renderer falls back to the URL's last segment, which for backend files is the signed token.
+  if (!name || name === urlSegment || name.length > 120) name = '';
+  if (!name && serverFilename && !/^file\.[a-z0-9]+$/i.test(serverFilename)) name = path.basename(serverFilename);
+  if (!name) name = fallback;
+  if (!realExtension(name)) {
+    const ext = realExtension(serverFilename) || realExtension(urlSegment) || sniffExtension(buffer);
+    name = name.replace(/\.+$/, '') + ext;
+  }
+  return name.replace(/[^a-zA-Z0-9._-]/g, '_') || fallback;
+}
+
 // Downloads the released Cloudinary starter package only after the backend
 // reports that the invigilator has revealed the exam materials.
 ipcMain.handle('install-starter-code', async (event, { workspacePath, fileUrl, originalName }) => {
@@ -588,8 +741,8 @@ ipcMain.handle('install-starter-code', async (event, { workspacePath, fileUrl, o
     if (!workspacePath || !fileUrl) return { status: 'error', message: 'Starter-code location is missing.' };
     const starterRoot = path.resolve(requireExamWorkspace(workspacePath), 'starter_code');
     fs.mkdirSync(starterRoot, { recursive: true });
-    const buffer = await downloadBuffer(fileUrl);
-    const requestedName = path.basename(originalName || new URL(fileUrl).pathname || 'starter_code');
+    const { buffer, filename } = await fetchExamFile(event.sender, fileUrl);
+    const requestedName = examFileName({ originalName, serverFilename: filename, fileUrl, buffer, fallback: 'starter_code' });
 
     if (requestedName.toLowerCase().endsWith('.zip')) {
       const archive = new AdmZip(buffer);
@@ -623,12 +776,35 @@ ipcMain.handle('install-starter-code', async (event, { workspacePath, fileUrl, o
 // Renderer PDF fetches can be blocked by a restrictive CSP or institutional
 // browser policy. Keep the same trusted Cloudinary-only rule as starter code
 // and return the bytes to the renderer for its read-only document viewer.
-ipcMain.handle('download-exam-paper', async (_event, fileUrl) => {
+ipcMain.handle('download-exam-paper', async (event, fileUrl) => {
   try {
-    const buffer = await downloadBuffer(fileUrl);
+    const { buffer } = await fetchExamFile(event.sender, fileUrl);
     return { status: 'success', contentBase64: buffer.toString('base64') };
   } catch (error) {
     console.error('[ExamPaper] Download failed:', error.message);
+    return { status: 'error', message: error.message };
+  }
+});
+
+// Save the released paper inside the local exam workspace as well as trying
+// to preview it. This gives every student a reliable, offline local copy even
+// where Chromium cannot display a Word/PDF file in its embedded frame.
+ipcMain.handle('install-exam-paper', async (event, { workspacePath, fileUrl, originalName }) => {
+  try {
+    if (!workspacePath || !fileUrl) return { status: 'error', message: 'Question-paper location is missing.' };
+    const paperRoot = path.resolve(requireExamWorkspace(workspacePath), 'QuestionPaper');
+    fs.mkdirSync(paperRoot, { recursive: true });
+    const { buffer, filename } = await fetchExamFile(event.sender, fileUrl);
+    const safeName = examFileName({ originalName, serverFilename: filename, fileUrl, buffer, fallback: 'question-paper' });
+    // Remove copies saved by older versions under the signed-link token name (no usable extension).
+    for (const entry of fs.readdirSync(paperRoot)) {
+      if (/^eyJ[\w-]{20,}\.[\w-]{20,}$/.test(entry)) fs.rmSync(path.join(paperRoot, entry), { force: true });
+    }
+    const paperPath = path.join(paperRoot, safeName);
+    fs.writeFileSync(paperPath, buffer);
+    return { status: 'success', paperPath, paperFolder: paperRoot };
+  } catch (error) {
+    console.error('[ExamPaper] Installation failed:', error.message);
     return { status: 'error', message: error.message };
   }
 });
@@ -729,9 +905,11 @@ ipcMain.handle('submit-exam-work', async (event, { examId, studentId, sessionCod
     console.log(`[Electron] Submit triggered (${submissionType || 'MANUAL'}). Scanning: ${submissionsFolder}`);
     console.log(`[Electron] Found ${files.length} file(s):`, files.map(f => f.relativePath));
 
-    const base = apiBase || currentApiBase;
+    // Only submit to the backend this app was started with (PROCTR_API_BASE or the
+    // https://127.0.0.1:5000/api default), over HTTP(S), at its /api path.
+    const base = apiBase || API_BASE;
     const parsedBase = new URL(base);
-    if (!['localhost', '127.0.0.1'].includes(parsedBase.hostname) || parsedBase.protocol !== 'http:' || parsedBase.pathname.replace(/\/$/, '') !== '/api') {
+    if (parsedBase.origin !== new URL(API_BASE).origin || !['https:', 'http:'].includes(parsedBase.protocol) || parsedBase.pathname.replace(/\/$/, '') !== '/api') {
       throw new Error('The submission API address is not trusted.');
     }
     // Use the durable queue for manual submissions too. This creates the

@@ -7,6 +7,17 @@ from python_sensors.config import VIOLATION_CODES
 
 LOG_DIR = r"C:\PROCTR_Exams\offline_logs" if sys.platform == "win32" else os.path.expanduser("~/PROCTR_Exams/offline_logs")
 
+
+def _is_windows_admin():
+    """USB storage blocking changes protected Windows state and needs UAC."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
 def _write_usb_log_file(record: dict):
     """Appends a USB hardware violation record to the daily log file."""
     try:
@@ -172,7 +183,12 @@ class USBDetector:
         """Starts USB hardware monitoring thread & applies lockout policies."""
         self.running = True
         if self.active_locking:
-            set_usbstor_policy(disable=True)
+            if _is_windows_admin():
+                set_usbstor_policy(disable=True)
+            else:
+                # Detection and violation reporting still run normally. Only
+                # the Windows lockout action is unavailable without elevation.
+                print("[USBDetector] Detection active. Start PROCTR as Administrator to enable USB blocking.")
 
         self.thread = threading.Thread(target=self._monitor_loop, daemon=True)
         self.thread.start()
@@ -180,7 +196,7 @@ class USBDetector:
 
     def stop(self):
         self.running = False
-        if self.active_locking:
+        if self.active_locking and _is_windows_admin():
             set_usbstor_policy(disable=False)
 
     def _monitor_loop(self):

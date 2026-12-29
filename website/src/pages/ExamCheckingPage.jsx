@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import PageWrap from '../components/common/PageWrap';
 import Card from '../components/common/Card';
 import Btn from '../components/common/Btn';
+import CheatingDetectionPanel from '../components/examChecking/CheatingDetectionPanel';
 import { API_BASE_URL } from '../config/apiConfig';
 import { C } from '../theme/colors';
 
@@ -106,33 +107,112 @@ function statusPill(submission) {
   return <span style={{ ...styles.pill(true), background: C.tealLight, color: C.navy }}>Checked</span>;
 }
 
+/** Colour band for a cheating probability (same bands as the backend's suggested marks). */
+function probabilityTone(probability) {
+  if (probability === null || probability === undefined) return { background: C.grey100, color: C.grey500, label: 'Not available' };
+  if (probability >= 85) return { background: '#fde2e1', color: '#9b1c1c', label: 'Likely cheating' };
+  if (probability >= 60) return { background: '#fdecec', color: '#b42318', label: 'Suspicious' };
+  if (probability >= 30) return { background: '#fff4dd', color: '#8a5a00', label: 'Needs review' };
+  return { background: '#e7f7ee', color: '#17613a', label: 'Clear' };
+}
+
+function ProbabilityPill({ probability, prefix = 'Cheating' }) {
+  const tone = probabilityTone(probability);
+  return (
+    <span title={tone.label} style={{ display: 'inline-block', padding: '2px 9px', borderRadius: 99, fontSize: 11, fontWeight: 700, background: tone.background, color: tone.color }}>
+      {prefix} {probability === null || probability === undefined ? '—' : `${probability}%`} · {tone.label}
+    </span>
+  );
+}
+
+const EXAM_TYPE_LABELS = { LabMid: 'Lab Mid', LabFinal: 'Lab Final', LabPractical: 'Lab Practical' };
+const examTypeLabel = type => EXAM_TYPE_LABELS[type] || type;
+
+/** One released result in full: marks per question, test results, feedback and the cheating probability. */
+function StudentResultDetail({ result, onBack }) {
+  const percent = Number(result.total_max_marks) ? Math.round((Number(result.total_awarded_marks) / Number(result.total_max_marks)) * 100) : null;
+  return (
+    <>
+      <div style={{ marginBottom: 14 }}><Btn variant="ghost" size="sm" onClick={onBack}>← Back to all exams</Btn></div>
+      <Card style={styles.panel}>
+        <div style={styles.between}>
+          <div>
+            <h2 style={styles.h2}>{result.course_code} · {result.course_title}</h2>
+            <div style={styles.muted}>{examTypeLabel(result.exam_type)} · Released {new Date(result.finalized_at).toLocaleString()}</div>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <strong style={{ color: C.teal, fontSize: 22 }}>{result.total_awarded_marks} / {result.total_max_marks}</strong>
+            {percent !== null && <div style={styles.muted}>{percent}%</div>}
+          </div>
+        </div>
+        <div style={{ ...styles.row, marginTop: 10 }}>
+          <ProbabilityPill probability={result.integrity_probability} prefix="Cheating probability" />
+          {result.integrity_decision_label && <span style={styles.muted}>Teacher's decision: <strong>{result.integrity_decision_label}</strong></span>}
+        </div>
+      </Card>
+      <Card style={styles.panel}>
+        <h2 style={styles.h2}>Security log summary</h2>
+        <p style={styles.muted}>What PROCTR recorded on your computer during this exam.</p>
+        {!Array.isArray(result.log_summary) ? <p style={styles.muted}>The security log summary is not available right now.</p>
+          : !result.log_summary.length ? <p style={{ ...styles.muted, color: '#1f7a4d' }}>No security alerts were recorded during this exam.</p>
+          : <ul style={{ margin: '8px 0 0', paddingLeft: 20, display: 'grid', gap: 6, color: C.grey800, fontSize: 14 }}>
+              {result.log_summary.map(item => (
+                <li key={item.text}>{item.text} <strong>{item.count} {item.count === 1 ? 'time' : 'times'}</strong></li>
+              ))}
+            </ul>}
+      </Card>
+      {(result.question_results || []).map(question => (
+        <Card key={question.question_number} style={styles.panel}>
+          <div style={styles.between}><strong style={{ color: C.navy }}>Question {question.question_number}</strong><strong>{question.awarded_marks} / {question.max_marks}</strong></div>
+          {question.feedback && <p style={styles.muted}>{question.feedback}</p>}
+          {question.teacher_note && <p style={styles.muted}>Teacher note: {question.teacher_note}</p>}
+          {(question.tests || []).length > 0 && <div style={styles.row}>{question.tests.map(test => <span key={test.name} style={styles.pill(test.passed)}>{test.name}: {STATUS_LABELS[test.status] || test.status}</span>)}</div>}
+        </Card>
+      ))}
+    </>
+  );
+}
+
+/** Student side: a list of every checked exam; clicking one opens its full result. */
 function StudentResults() {
   const [results, setResults] = useState([]);
   const [error, setError] = useState('');
-  useEffect(() => { api('/student/results').then(data => setResults(data.results || [])).catch(err => setError(err.message)); }, []);
+  const [loading, setLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState(null);
+  useEffect(() => {
+    api('/student/results')
+      .then(data => setResults(data.results || []))
+      .catch(err => setError(err.message))
+      .finally(() => setLoading(false));
+  }, []);
+  const selected = results.find(result => result.evaluation_id === selectedId);
+
   return (
-    <PageWrap title="Programming Exam Results" subtitle="Finalized results of your programming exams">
+    <PageWrap title="Programming Exam Results" subtitle={selected ? 'Your result for this exam' : 'Your checked exams. Click an exam to see its result.'}>
       {error && <div style={styles.danger}>{error}</div>}
-      {!results.length ? <Card style={styles.panel}><p style={styles.muted}>No finalized programming exam results yet.</p></Card> :
-        results.map(result => (
-          <Card key={result.evaluation_id} style={styles.panel}>
-            <div style={styles.between}>
-              <div>
-                <strong style={{ color: C.navy }}>{result.course_code} · {result.course_title} · {result.exam_type}</strong>
-                <div style={styles.muted}>Finalized {new Date(result.finalized_at).toLocaleString()}</div>
-              </div>
-              <strong style={{ color: C.teal, fontSize: 18 }}>{result.total_awarded_marks} / {result.total_max_marks}</strong>
+      {selected ? <StudentResultDetail result={selected} onBack={() => setSelectedId(null)} /> : (
+        loading ? <Card style={styles.panel}><p style={styles.muted}>Loading…</p></Card>
+        : !results.length ? <Card style={styles.panel}><p style={styles.muted}>No checked programming exams yet. Results appear here once your teacher releases them.</p></Card>
+        : <Card style={styles.panel}>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead><tr style={{ textAlign: 'left', color: C.grey500, background: C.grey50 }}>
+                  {['Exam', 'Type', 'Released', 'Marks', 'Cheating probability', ''].map(label => <th key={label} style={{ padding: '8px 10px' }}>{label}</th>)}
+                </tr></thead>
+                <tbody>{results.map(result => (
+                  <tr key={result.evaluation_id} onClick={() => setSelectedId(result.evaluation_id)} style={{ borderTop: `1px solid ${C.grey200}`, cursor: 'pointer' }}>
+                    <td style={{ padding: '10px', fontWeight: 650, color: C.navy }}>{result.course_code} · {result.course_title}</td>
+                    <td style={{ padding: '10px' }}>{examTypeLabel(result.exam_type)}</td>
+                    <td style={{ padding: '10px' }}>{new Date(result.finalized_at).toLocaleDateString()}</td>
+                    <td style={{ padding: '10px' }}><strong style={{ color: C.teal }}>{result.total_awarded_marks} / {result.total_max_marks}</strong></td>
+                    <td style={{ padding: '10px' }}>{result.integrity_probability === null ? '—' : <ProbabilityPill probability={result.integrity_probability} prefix="" />}</td>
+                    <td style={{ padding: '10px', textAlign: 'right' }}><Btn variant="ghost" size="sm" onClick={event => { event.stopPropagation(); setSelectedId(result.evaluation_id); }}>View result</Btn></td>
+                  </tr>
+                ))}</tbody>
+              </table>
             </div>
-            {(result.question_results || []).map(question => (
-              <div key={question.question_number} style={{ borderTop: `1px solid ${C.grey200}`, paddingTop: 10, marginTop: 10 }}>
-                <div style={styles.between}><strong>Question {question.question_number}</strong><span>{question.awarded_marks} / {question.max_marks}</span></div>
-                <p style={styles.muted}>{question.feedback}</p>
-                {question.teacher_note && <p style={styles.muted}>Teacher note: {question.teacher_note}</p>}
-                <div style={styles.row}>{question.tests.map(test => <span key={test.name} style={styles.pill(test.passed)}>{test.name}: {STATUS_LABELS[test.status] || test.status}</span>)}</div>
-              </div>
-            ))}
           </Card>
-        ))}
+      )}
     </PageWrap>
   );
 }
@@ -239,9 +319,52 @@ function AiBox({ title, result }) {
   );
 }
 
-function EvaluationReview({ evaluation, questions, busy, onAdjust, onFinalize, onReopen }) {
+const integrityNote = item => `Academic integrity: fuzzy cheating probability ${item.probability}%${item.similarity !== null ? ` (MOSS similarity ${item.similarity}%)` : ''}. Suggested mark applied after teacher review.`;
+
+/** Fuzzy academic-integrity summary for one student: probability, evidence and fired rules. */
+function IntegrityPanel({ integrity, mossAvailable, mossNote, busy, finalized, onApplyAll }) {
+  if (!integrity) return <div style={styles.warn}>Academic-integrity score is loading or unavailable.</div>;
+  const reducible = (integrity.questions || []).filter(item => item.reduces);
+  return (
+    <div style={{ border: '1px solid #f1d4d0', background: '#fffaf9', borderRadius: 10, padding: 12, margin: '12px 0', display: 'grid', gap: 8 }}>
+      <div style={styles.between}>
+        <strong style={{ color: C.navy }}>Academic integrity (fuzzy logic)</strong>
+        <ProbabilityPill probability={integrity.probability} />
+      </div>
+      <p style={styles.muted}>
+        Security-log risk <strong>{integrity.log_risk}%</strong> from {integrity.total_events} logged alert(s)
+        {' · '}{mossAvailable && integrity.exam_similarity !== null ? <>highest MOSS similarity <strong>{integrity.exam_similarity}%</strong></> : <>MOSS: {mossNote || 'not run'}, so only the logs are used</>}.
+        {' '}This is evidence for your judgement, not proof: the final decision is yours.
+      </p>
+      {integrity.factors?.length > 0 && (
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <thead><tr style={{ color: C.grey500, textAlign: 'left' }}><th style={{ padding: 4 }}>Evidence</th><th style={{ padding: 4 }}>Alerts</th><th style={{ padding: 4 }}>Weight per alert</th><th style={{ padding: 4 }}>Probability</th></tr></thead>
+          <tbody>{integrity.factors.map(factor => (
+            <tr key={factor.category} style={{ borderTop: `1px solid ${C.grey200}` }}>
+              <td style={{ padding: 4 }}>{factor.label}</td><td style={{ padding: 4 }}>{factor.count}</td>
+              <td style={{ padding: 4 }}>{Math.round(factor.weight * 100)}%</td><td style={{ padding: 4 }}>{factor.probability}%</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+      {integrity.rules_fired?.length > 0 && (
+        <details><summary style={{ cursor: 'pointer', fontSize: 12, color: C.grey500 }}>Fuzzy rules that fired</summary>
+          <ul style={{ ...styles.muted, paddingLeft: 18 }}>{integrity.rules_fired.map(rule => <li key={rule.rule}>{rule.rule} (strength {rule.strength})</li>)}</ul>
+        </details>
+      )}
+      {!finalized && reducible.length > 0 && (
+        <div><Btn variant="ghost" size="sm" disabled={busy} onClick={() => onApplyAll(reducible)}>Apply all suggested marks ({reducible.length} question{reducible.length > 1 ? 's' : ''})</Btn></div>
+      )}
+    </div>
+  );
+}
+
+function EvaluationReview({ evaluation, questions, busy, integrity, mossAvailable, mossNote, decisions, onAdjust, onApplyAll, onFinalize, onReopen }) {
   const [marks, setMarks] = useState({});
   const [notes, setNotes] = useState({});
+  const needsDecision = (integrity?.probability ?? 0) >= 30;
+  const [decision, setDecision] = useState(needsDecision ? '' : 'CLEARED');
+  const integrityByNumber = Object.fromEntries((integrity?.questions || []).map(item => [item.question_number, item]));
   const fillForm = (number, mark, note) => {
     setMarks(current => ({ ...current, [number]: mark }));
     setNotes(current => ({ ...current, [number]: note }));
@@ -253,8 +376,10 @@ function EvaluationReview({ evaluation, questions, busy, onAdjust, onFinalize, o
         <div><h2 style={styles.h2}>Review: {evaluation.student_name || `submission ${evaluation.submission_id}`}</h2><p style={styles.muted}>Check the test results and any AI marks, adjust marks with a reason, then finalize to release the result to the student.</p></div>
         <strong style={{ color: C.teal, fontSize: 20 }}>{evaluation.total_awarded_marks} / {evaluation.total_max_marks}</strong>
       </div>
+      <IntegrityPanel integrity={integrity} mossAvailable={mossAvailable} mossNote={mossNote} busy={busy} finalized={evaluation.is_finalized} onApplyAll={onApplyAll} />
       {(evaluation.question_results || []).map(question => {
         const config = configByNumber[question.question_number];
+        const questionIntegrity = integrityByNumber[question.question_number];
         return (
           <div key={question.question_number} style={{ borderTop: `1px solid ${C.grey200}`, padding: '14px 0', display: 'grid', gap: 8 }}>
             <div style={styles.between}>
@@ -264,6 +389,18 @@ function EvaluationReview({ evaluation, questions, busy, onAdjust, onFinalize, o
               <strong>{question.awarded_marks} / {question.max_marks}</strong>
             </div>
             <p style={styles.muted}>{question.feedback}{question.teacher_note ? ` Teacher note: ${question.teacher_note}` : ''}</p>
+            {questionIntegrity && (
+              <div style={{ ...styles.row, fontSize: 12 }}>
+                <ProbabilityPill probability={questionIntegrity.probability} />
+                <span style={styles.muted}>
+                  {questionIntegrity.similarity !== null ? `MOSS similarity ${questionIntegrity.similarity}% · ` : ''}
+                  {questionIntegrity.reduces ? `suggested mark ${questionIntegrity.suggested_marks} / ${question.max_marks}` : 'no mark change suggested'}
+                </span>
+                {!evaluation.is_finalized && questionIntegrity.reduces && (
+                  <Btn variant="ghost" size="sm" disabled={busy} onClick={() => onAdjust(question, questionIntegrity.suggested_marks, integrityNote(questionIntegrity))}>Apply suggested mark</Btn>
+                )}
+              </div>
+            )}
             {question.word_answer && (
               <details open style={{ border: '1px solid #cfe0fb', background: '#f5f9ff', borderRadius: 8, padding: '6px 10px' }}>
                 <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 700, color: '#1d4f91' }}>Student's answer (from {question.word_answer.file})</summary>
@@ -312,10 +449,110 @@ function EvaluationReview({ evaluation, questions, busy, onAdjust, onFinalize, o
         );
       })}
       <div style={styles.row}>
+        {!evaluation.is_finalized && (
+          <label style={{ ...styles.field, minWidth: 300 }}>Academic-integrity decision{needsDecision ? ' (required)' : ''}
+            <select value={decision} onChange={e => setDecision(e.target.value)} style={styles.input}>
+              <option value="">Choose a decision…</option>
+              {Object.entries(decisions || {}).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+        )}
         {!evaluation.is_finalized
-          ? <Btn variant="primary" disabled={busy} onClick={onFinalize}>Finalize and release to student</Btn>
+          ? <Btn variant="primary" disabled={busy || !decision} onClick={() => onFinalize(decision)}>Finalize and release to student</Btn>
           : <><span style={styles.pill(true)}>Released to student</span><Btn variant="ghost" size="sm" disabled={busy} onClick={onReopen}>Reopen for changes</Btn></>}
       </div>
+    </Card>
+  );
+}
+
+const MARK_SHEET_COLUMNS = [
+  ['student_name', 'Name'], ['roll_number', 'Roll number'], ['course_name', 'Course name'], ['instructor_name', 'Instructor name'],
+  ['total_marks', 'Total marks'], ['obtained_marks', 'Obtained marks'], ['cheating_probability', 'Cheating probability'],
+];
+
+const markSheetCell = (row, key) => {
+  if (key === 'obtained_marks') return row.obtained_marks === null ? row.status : row.obtained_marks;
+  if (key === 'cheating_probability') return row.cheating_probability === null ? '—' : `${row.cheating_probability}%`;
+  return row[key] ?? '';
+};
+
+const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+
+/** Record of the whole class for one exam: marks and fuzzy cheating probability. */
+function MarkSheet({ examId }) {
+  const [sheet, setSheet] = useState(null);
+  const [error, setError] = useState('');
+  const fetchSheet = () => api(`/exams/${examId}/marksheet`).then(data => { setSheet(data && Array.isArray(data.rows) ? data : { exam: data?.exam || {}, rows: [] }); setError(''); }).catch(err => setError(err.message));
+  const load = () => { fetchSheet(); };
+  useEffect(() => { fetchSheet(); }, [examId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const rows = sheet?.rows || [];
+  const exam = sheet?.exam || {};
+  const title = sheet ? `${exam.course_code} ${exam.course_title} · ${exam.exam_type}${exam.section_name ? ` · ${exam.section_name}` : ''}` : '';
+  const fileBase = sheet ? `${exam.course_code}_${exam.exam_type}_mark_sheet`.replace(/[^A-Za-z0-9_-]+/g, '_') : 'mark_sheet';
+
+  const downloadCsv = () => {
+    const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const lines = [MARK_SHEET_COLUMNS.map(([, label]) => quote(label)).join(',')]
+      .concat(rows.map(row => MARK_SHEET_COLUMNS.map(([key]) => quote(markSheetCell(row, key))).join(',')));
+    const url = URL.createObjectURL(new Blob([`\ufeff${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8' }));
+    const link = Object.assign(document.createElement('a'), { href: url, download: `${fileBase}.csv` });
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const print = () => {
+    const win = window.open('', '_blank', 'width=1000,height=700');
+    if (!win) { setError('Allow pop-ups for this site to print the mark sheet.'); return; }
+    const head = MARK_SHEET_COLUMNS.map(([, label]) => `<th>${escapeHtml(label)}</th>`).join('');
+    const body = rows.map(row => `<tr>${MARK_SHEET_COLUMNS.map(([key]) => `<td>${escapeHtml(markSheetCell(row, key))}</td>`).join('')}</tr>`).join('');
+    win.document.write(`<!DOCTYPE html><html><head><title>${escapeHtml(fileBase)}</title><style>
+      body{font-family:Segoe UI,Arial,sans-serif;color:#0f172a;margin:28px}h1{font-size:20px;margin:0}p{margin:4px 0 16px;color:#475569;font-size:13px}
+      table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left}th{background:#f1f5f9}
+      .sign{margin-top:48px;display:flex;justify-content:space-between;font-size:12px}.sign span{border-top:1px solid #0f172a;padding-top:4px;min-width:200px;text-align:center}
+    </style></head><body><h1>PROCTR · Mark sheet</h1><p>${escapeHtml(title)} · Instructor: ${escapeHtml(exam.instructor_name || '')} · Total marks: ${escapeHtml(exam.total_marks)} · Printed ${escapeHtml(new Date().toLocaleString())}</p>
+    <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
+    <p>Cheating probability is a fuzzy-logic estimate from security logs and MOSS similarity; final decisions are the instructor's.</p>
+    <div class="sign"><span>Instructor signature</span><span>HOD signature</span></div></body></html>`);
+    win.document.close();
+    win.focus();
+    win.print();
+  };
+
+  return (
+    <Card style={styles.panel}>
+      <div style={{ ...styles.between, marginBottom: 12 }}>
+        <div>
+          <h2 style={styles.h2}>Mark sheet</h2>
+          <p style={styles.muted}>{sheet ? `${title} · Instructor: ${exam.instructor_name || '—'} · Out of ${exam.total_marks}` : 'Loading…'}</p>
+          <p style={styles.muted}>Released results show the probability frozen at release; others show the current estimate.</p>
+        </div>
+        <div style={styles.row}>
+          <Btn variant="ghost" size="sm" onClick={load}>Refresh</Btn>
+          <Btn variant="ghost" size="sm" disabled={!rows.length} onClick={downloadCsv}>Download Excel (CSV)</Btn>
+          <Btn variant="primary" size="sm" disabled={!rows.length} onClick={print}>Print / Save as PDF</Btn>
+        </div>
+      </div>
+      {error && <div style={styles.danger}>{error}</div>}
+      {sheet && !rows.length && <p style={styles.muted}>No students are enrolled in this exam's course section.</p>}
+      {rows.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead><tr style={{ textAlign: 'left', color: C.grey500, background: C.grey50 }}>{MARK_SHEET_COLUMNS.map(([key, label]) => <th key={key} style={{ padding: '8px 10px' }}>{label}</th>)}</tr></thead>
+            <tbody>{rows.map(row => (
+              <tr key={row.roll_number} style={{ borderTop: `1px solid ${C.grey200}` }}>
+                <td style={{ padding: '8px 10px', fontWeight: 650 }}>{row.student_name}</td>
+                <td style={{ padding: '8px 10px' }}>{row.roll_number}</td>
+                <td style={{ padding: '8px 10px' }}>{row.course_name}</td>
+                <td style={{ padding: '8px 10px' }}>{row.instructor_name}</td>
+                <td style={{ padding: '8px 10px' }}>{row.total_marks}</td>
+                <td style={{ padding: '8px 10px' }}>{row.obtained_marks === null ? <span style={styles.muted}>{row.status}</span> : <><strong>{row.obtained_marks}</strong>{row.status !== 'Final' && <span style={styles.muted}> ({row.status})</span>}</>}</td>
+                <td style={{ padding: '8px 10px' }}>{row.cheating_probability === null ? '—' : <ProbabilityPill probability={row.cheating_probability} prefix="" />}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
     </Card>
   );
 }
@@ -324,6 +561,33 @@ export default function ExamCheckingPage({ studentMode = false }) {
   if (studentMode) return <StudentResults />;
   return <TeacherExamChecking />;
 }
+
+/** Checking progress of one exam: a student counts as checked once the teacher has released their result. */
+const examProgress = exam => {
+  const total = Number(exam?.submission_count || 0);
+  const checked = Math.min(Number(exam?.finalized_count || 0), total);
+  const pending = total - checked;
+  const status = !total ? 'none' : pending ? 'pending' : 'checked';
+  return { total, checked, pending, status };
+};
+const EXAM_STATUS = {
+  checked: { label: 'Checked', background: '#e7f7ee', color: '#1f7a4d' },
+  pending: { label: 'Pending', background: '#fff4dc', color: '#8a5a00' },
+  none: { label: 'No submissions', background: '#eef2f6', color: '#5b6b7c' },
+};
+const StatusChip = ({ status, text }) => (
+  <span style={{ display: 'inline-block', padding: '2px 9px', borderRadius: 99, fontSize: 11, fontWeight: 700, background: EXAM_STATUS[status].background, color: EXAM_STATUS[status].color }}>{text || EXAM_STATUS[status].label}</span>
+);
+const ProgressBar = ({ done, total }) => (
+  <div style={{ height: 8, borderRadius: 99, background: '#eef2f6', overflow: 'hidden', minWidth: 160 }}>
+    <div style={{ width: `${total ? Math.round((done / total) * 100) : 0}%`, height: '100%', background: '#2bb673' }} />
+  </div>
+);
+const examOptionLabel = exam => {
+  const progress = examProgress(exam);
+  const state = progress.status === 'checked' ? '✓ Checked' : progress.status === 'pending' ? `Pending: ${progress.pending} of ${progress.total} left` : 'No submissions';
+  return `${exam.course_code} · ${exam.course_title} · ${exam.exam_type} · ${exam.section_name} — ${state}`;
+};
 
 function TeacherExamChecking() {
   const [features, setFeatures] = useState({ languages: FALLBACK_LANGUAGES, comparison_modes: FALLBACK_COMPARISONS });
@@ -339,9 +603,21 @@ function TeacherExamChecking() {
   const [progress, setProgress] = useState(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [integrity, setIntegrity] = useState({ evaluations: {}, decisions: {} });
+  const [examFilter, setExamFilter] = useState('all');
+  const [submissionFilter, setSubmissionFilter] = useState('all');
 
   const selectedExam = useMemo(() => exams.find(item => String(item.exam_id) === String(examId)), [exams, examId]);
   const marksTotal = questions.reduce((sum, q) => sum + Number(q.max_marks || 0), 0);
+  const selectedProgress = examProgress(selectedExam);
+  const checkedExamCount = exams.filter(exam => examProgress(exam).status === 'checked').length;
+  const pendingExamCount = exams.filter(exam => examProgress(exam).status === 'pending').length;
+  const noSubmissionExamCount = exams.length - checkedExamCount - pendingExamCount;
+  const pendingStudentCount = exams.reduce((sum, exam) => sum + examProgress(exam).pending, 0);
+  const visibleExams = examFilter === 'all' ? exams : exams.filter(exam => examProgress(exam).status === examFilter);
+  const checkedSubmissions = submissions.filter(item => item.is_finalized).length;
+  const visibleSubmissions = submissionFilter === 'all' ? submissions
+    : submissions.filter(item => (submissionFilter === 'checked') === Boolean(item.is_finalized));
 
   async function loadExams() {
     const data = await api('/teacher/exams');
@@ -352,7 +628,19 @@ function TeacherExamChecking() {
   async function loadSubmissions(id = examId) {
     const data = await api(`/exams/${id}/submissions`);
     setSubmissions(data.submissions || []);
+    loadIntegrity(id);
+    loadExams().catch(() => {}); // keeps the checked / pending counts current
     return data.submissions || [];
+  }
+
+  // Fuzzy cheating probability per checked submission. A failure here never blocks grading.
+  async function loadIntegrity(id = examId) {
+    try {
+      const data = await api(`/exams/${id}/integrity`);
+      setIntegrity({ evaluations: data.evaluations || {}, decisions: data.decisions || {}, moss_available: data.moss_available, moss_note: data.moss_note });
+    } catch (err) {
+      setIntegrity(current => ({ ...current, error: err.message }));
+    }
   }
 
   useEffect(() => {
@@ -374,6 +662,7 @@ function TeacherExamChecking() {
         setAiEnabled(Boolean(config.ai_enabled));
         setJudge0Enabled(config.judge0_enabled !== false);
         setSubmissions(list.submissions || []);
+        loadIntegrity(examId);
         // No questions yet: fetch them automatically from the students' Word files.
         if (saved.length || !(list.submissions || []).some(item => item.file_count > 0)) return undefined;
         return api(`/exams/${examId}/word-questions`).then(data => {
@@ -388,6 +677,8 @@ function TeacherExamChecking() {
 
   const chooseExam = id => {
     setError(''); setMessage(''); setSelected(null); setQuestions([]); setSubmissions([]); setAiEnabled(false); setJudge0Enabled(true);
+    setIntegrity({ evaluations: {}, decisions: {} });
+    setSubmissionFilter('all');
     setExamId(id);
   };
 
@@ -415,7 +706,7 @@ function TeacherExamChecking() {
     const data = await api(`/exams/${examId}/settings`, { method: 'PUT', body: JSON.stringify({ ai_enabled: enabled }) });
     setAiEnabled(data.ai_enabled);
     await loadExams();
-  }, enabled ? 'AI-checking is on for this exam.' : 'AI-checking is off for this exam.');
+  }, enabled ? 'AI Exam Checking is on for this exam.' : 'AI Exam Checking is off for this exam.');
 
   const toggleJudge0 = enabled => run(async () => {
     const data = await api(`/exams/${examId}/settings`, { method: 'PUT', body: JSON.stringify({ judge0_enabled: enabled }) });
@@ -429,7 +720,7 @@ function TeacherExamChecking() {
     <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap' }}>
       <CheckSwitch label="Judge0-checking" color="#1f8a70" on={judge0Enabled} disabled={busy || !selectedExam} onToggle={toggleJudge0}
         help={`Judge0-checking for this exam: students' code is compiled and run against your test cases on the Judge0 server${features.judge0_host ? ` (${features.judge0_host})` : ''}. Turn it off to mark coding questions with AI (if AI-checking is on) or by hand.`} />
-      <CheckSwitch label="AI-checking" color="#6d5bd0" on={aiEnabled} disabled={busy || !selectedExam || !features.ai_available} onToggle={toggleAi}
+      <CheckSwitch label={`AI Exam Checking (${features.ai_provider === 'ollama' ? 'Ollama' : 'Gemini'})`} color="#6d5bd0" on={aiEnabled} disabled={busy || !selectedExam || !features.ai_available} onToggle={toggleAi}
         help={features.ai_available === false
           ? 'AI-checking is unavailable: GEMINI_API_KEY is not set in backend/.env.'
           : 'AI-checking for this exam: AI marks written questions using your marking guide and suggests marks when tests fail. Student files are sent to the AI service; every AI mark needs your approval.'} />
@@ -462,6 +753,16 @@ function TeacherExamChecking() {
     setSelected(withName(data.evaluation, submission));
   });
 
+  // Editing a checked (released) result reopens it: the student stops seeing it until it is released again.
+  const editChecked = submission => {
+    if (!window.confirm(`Edit ${submission.student_name}'s checked result? It will be hidden from the student until you release it again.`)) return;
+    run(async () => {
+      const data = await api(`/exams/${examId}/evaluations/${submission.evaluation_id}/reopen`, { method: 'POST' });
+      setSelected(withName(data.evaluation, submission));
+      await loadSubmissions();
+    }, 'Result reopened. Change the marks below, then release it again.');
+  };
+
   const adjust = (question, mark, note) => run(async () => {
     const data = await api(`/exams/${examId}/evaluations/${selected.evaluation_id}/adjust`, {
       method: 'POST', body: JSON.stringify({ question_number: question.question_number, adjusted_marks: Number(mark), teacher_notes: note }),
@@ -470,16 +771,36 @@ function TeacherExamChecking() {
     await loadSubmissions();
   }, `Question ${question.question_number} mark saved.`);
 
-  const setFinal = action => run(async () => {
-    const data = await api(`/exams/${examId}/evaluations/${selected.evaluation_id}/${action}`, { method: 'POST' });
+  const applyAllSuggestions = items => run(async () => {
+    let latest = null;
+    for (const item of items) {
+      const data = await api(`/exams/${examId}/evaluations/${selected.evaluation_id}/adjust`, {
+        method: 'POST', body: JSON.stringify({ question_number: item.question_number, adjusted_marks: item.suggested_marks, teacher_notes: integrityNote(item) }),
+      });
+      latest = data.evaluation;
+    }
+    if (latest) setSelected(current => ({ ...latest, student_name: current.student_name }));
+    await loadSubmissions();
+  }, 'Suggested integrity marks applied. You can still change any mark before finalizing.');
+
+  const setFinal = (action, decision) => run(async () => {
+    const data = await api(`/exams/${examId}/evaluations/${selected.evaluation_id}/${action}`, {
+      method: 'POST', ...(decision ? { body: JSON.stringify({ integrity_decision: decision }) } : {}),
+    });
     setSelected(current => ({ ...data.evaluation, student_name: current.student_name }));
     await loadSubmissions();
   }, action === 'finalize' ? 'Result released to the student.' : 'Grade reopened for changes.');
 
   const finalizeAllReady = () => run(async () => {
     const ready = submissions.filter(item => item.evaluation_id && !item.is_finalized && !item.review_required);
-    for (const item of ready) await api(`/exams/${examId}/evaluations/${item.evaluation_id}/finalize`, { method: 'POST' });
+    const held = [];
+    for (const item of ready) {
+      // Students with a cheating probability of 30% or more need the teacher's own decision.
+      try { await api(`/exams/${examId}/evaluations/${item.evaluation_id}/finalize`, { method: 'POST' }); }
+      catch { held.push(item.registration_no); }
+    }
     await loadSubmissions();
+    if (held.length) throw new Error(`Released ${ready.length - held.length} of ${ready.length}. Held back for your academic-integrity decision (open Review): ${held.join(', ')}.`);
   }, 'All checked submissions that did not need review were released.');
 
   const tabButton = (id, label) => (
@@ -487,23 +808,48 @@ function TeacherExamChecking() {
   );
 
   return (
-    <PageWrap title="Programming Exam Checking" subtitle="Grade programming exams automatically by running students' code against your test cases"
+    <PageWrap title="Exam Checking" subtitle="Grade exams automatically: run students' code against your test cases (Judge0) and mark answers with AI (Gemini) against your marking guide"
       actions={switches}>
       {error && <div style={styles.danger}>{error}</div>}
       {message && <div style={styles.success}>{message}</div>}
+      {selectedExam && aiEnabled && <div style={{ ...styles.warn, background: '#f4f1ff', border: '1px solid #ddd5ff', color: '#3d3466' }}>AI Exam Checking is on ({features.ai_provider === 'ollama' ? 'Ollama' : 'Gemini'}{features.ai_model ? `, ${features.ai_model}` : ''}): questions without test cases are marked by AI against your marking guide, and questions that lose test marks get an AI suggested mark. Every AI mark waits for your approval.</div>}
       {features.judge0_host && judge0Enabled && <div style={styles.warn}>Student code is compiled and run on the Judge0 server at {features.judge0_host}. If it can't be reached, checks are flagged for review with the reason.</div>}
 
       <Card style={styles.panel}>
-        <label style={{ ...styles.field, maxWidth: 680 }}>Exam
+        {exams.length > 0 && (
+          <div style={{ ...styles.between, marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+            <div style={styles.row}>
+              <strong style={{ color: C.navy }}>Your exams:</strong>
+              <StatusChip status="checked" text={`${checkedExamCount} checked`} />
+              <StatusChip status="pending" text={`${pendingExamCount} pending`} />
+              {noSubmissionExamCount > 0 && <StatusChip status="none" text={`${noSubmissionExamCount} with no submissions`} />}
+              <span style={styles.muted}>· {pendingStudentCount} student result(s) left to check</span>
+            </div>
+            <div style={styles.row}>
+              {[['all', 'All'], ['pending', 'Pending'], ['checked', 'Checked']].map(([id, label]) => (
+                <Btn key={id} variant={examFilter === id ? 'navy' : 'ghost'} size="sm" onClick={() => setExamFilter(id)}>{label}</Btn>
+              ))}
+            </div>
+          </div>
+        )}
+        <label style={{ ...styles.field, maxWidth: 760 }}>Exam
           <select value={examId} onChange={e => chooseExam(e.target.value)} style={styles.input}>
             {!exams.length && <option value="">No exams are assigned to your account</option>}
-            {exams.map(exam => <option value={exam.exam_id} key={exam.exam_id}>{exam.course_code} · {exam.course_title} · {exam.exam_type} · {exam.section_name}</option>)}
+            {exams.length > 0 && !visibleExams.length && <option value="">No {examFilter} exams</option>}
+            {selectedExam && !visibleExams.includes(selectedExam) && <option value={selectedExam.exam_id}>{examOptionLabel(selectedExam)}</option>}
+            {visibleExams.map(exam => <option value={exam.exam_id} key={exam.exam_id}>{examOptionLabel(exam)}</option>)}
           </select>
         </label>
-        {selectedExam && <p style={styles.muted}>
-          Out of {selectedExam.total_marks} marks · {selectedExam.question_count} question(s) · {selectedExam.submission_count} submission(s) · {selectedExam.evaluated_count} checked · {selectedExam.finalized_count} released
-        </p>}
-        {selectedExam && <div style={{ ...styles.row, marginTop: 8 }}>{tabButton('questions', '1. Questions & test cases')}{tabButton('submissions', `2. Check submissions (${submissions.length})`)}</div>}
+        {selectedExam && (
+          <div style={{ ...styles.row, marginTop: 10 }}>
+            <StatusChip status={selectedProgress.status} />
+            <ProgressBar done={selectedProgress.checked} total={selectedProgress.total} />
+            <span style={styles.muted}>
+              {selectedProgress.checked} of {selectedProgress.total} student(s) checked · {selectedProgress.pending} pending · Out of {selectedExam.total_marks} marks · {selectedExam.question_count} question(s)
+            </span>
+          </div>
+        )}
+        {selectedExam && <div style={{ ...styles.row, marginTop: 8 }}>{tabButton('questions', '1. Questions & test cases')}{tabButton('submissions', `2. Check submissions (${submissions.length})`)}{tabButton('cheating', '3. Cheating detection')}{tabButton('marksheet', '4. Mark sheet')}</div>}
       </Card>
 
       {selectedExam && tab === 'questions' && (
@@ -535,7 +881,13 @@ function TeacherExamChecking() {
       {selectedExam && tab === 'submissions' && (
         <Card style={styles.panel}>
           <div style={{ ...styles.between, marginBottom: 10 }}>
-            <h2 style={styles.h2}>Submissions</h2>
+            <div>
+              <h2 style={styles.h2}>Submissions</h2>
+              <div style={{ ...styles.row, marginTop: 6 }}>
+                <ProgressBar done={checkedSubmissions} total={submissions.length} />
+                <span style={styles.muted}>{checkedSubmissions} checked · {submissions.length - checkedSubmissions} pending</span>
+              </div>
+            </div>
             <div style={styles.row}>
               <Btn variant="ghost" size="sm" disabled={busy} onClick={() => run(() => loadSubmissions())}>Refresh</Btn>
               <Btn variant="ghost" size="sm" disabled={busy || !submissions.some(s => s.evaluation_id && !s.is_finalized && !s.review_required)} onClick={finalizeAllReady}>Release all ready</Btn>
@@ -545,25 +897,41 @@ function TeacherExamChecking() {
             </div>
           </div>
           {!selectedExam.question_count && <div style={styles.warn}>Save the questions and test cases first.</div>}
-          {!submissions.length ? <p style={styles.muted}>No submissions for this exam yet.</p> : submissions.map(submission => (
+          {submissions.length > 0 && (
+            <div style={{ ...styles.row, marginBottom: 6 }}>
+              {[['all', `All (${submissions.length})`], ['pending', `Pending (${submissions.length - checkedSubmissions})`], ['checked', `Checked (${checkedSubmissions})`]].map(([id, label]) => (
+                <Btn key={id} variant={submissionFilter === id ? 'navy' : 'ghost'} size="sm" onClick={() => setSubmissionFilter(id)}>{label}</Btn>
+              ))}
+            </div>
+          )}
+          {submissions.length > 0 && !visibleSubmissions.length && <p style={styles.muted}>{submissionFilter === 'pending' ? 'Nothing pending. Every student in this exam is checked.' : 'No checked students yet.'}</p>}
+          {!submissions.length ? <p style={styles.muted}>No submissions for this exam yet.</p> : visibleSubmissions.map(submission => (
             <div key={submission.submission_id} style={{ ...styles.between, borderTop: `1px solid ${C.grey200}`, padding: '11px 0' }}>
               <div>
-                <strong>{submission.student_name}</strong> {statusPill(submission)}
+                <strong>{submission.student_name}</strong> <StatusChip status={submission.is_finalized ? 'checked' : 'pending'} /> {statusPill(submission)}{' '}
+                {submission.evaluation_id && integrity.evaluations?.[submission.evaluation_id] && <ProbabilityPill probability={integrity.evaluations[submission.evaluation_id].probability} />}
                 <div style={styles.muted}>{submission.registration_no} · {submission.file_count} file(s) · submitted {new Date(submission.submitted_at).toLocaleString()}</div>
               </div>
               <div style={styles.row}>
                 {submission.evaluation_id && <strong style={{ color: C.teal }}>{submission.total_awarded_marks} / {submission.total_max_marks}</strong>}
                 {submission.evaluation_id && <Btn variant="ghost" size="sm" disabled={busy} onClick={() => openReview(submission)}>Review</Btn>}
-                {!submission.is_finalized && <Btn variant="primary" size="sm" disabled={busy || !selectedExam.question_count} onClick={() => checkOne(submission)}>{submission.evaluation_id ? 'Re-check' : 'Check'}</Btn>}
+                {submission.is_finalized
+                  ? <Btn variant="ghost" size="sm" disabled={busy} onClick={() => editChecked(submission)}>Edit marks</Btn>
+                  : <Btn variant="primary" size="sm" disabled={busy || !selectedExam.question_count} onClick={() => checkOne(submission)}>{submission.evaluation_id ? 'Re-check' : 'Check'}</Btn>}
               </div>
             </div>
           ))}
         </Card>
       )}
 
+      {selectedExam && tab === 'cheating' && <CheatingDetectionPanel key={examId} examId={examId} />}
+
+      {selectedExam && tab === 'marksheet' && <MarkSheet key={examId} examId={examId} />}
+
       {selected && tab === 'submissions' && (
-        <EvaluationReview key={selected.evaluation_id} evaluation={selected} questions={questions} busy={busy}
-          onAdjust={adjust} onFinalize={() => setFinal('finalize')} onReopen={() => setFinal('reopen')} />
+        <EvaluationReview key={`${selected.evaluation_id}-${integrity.evaluations?.[selected.evaluation_id]?.probability ?? 'x'}`} evaluation={selected} questions={questions} busy={busy}
+          integrity={integrity.evaluations?.[selected.evaluation_id]} mossAvailable={integrity.moss_available} mossNote={integrity.moss_note} decisions={integrity.decisions}
+          onAdjust={adjust} onApplyAll={applyAllSuggestions} onFinalize={decision => setFinal('finalize', decision)} onReopen={() => setFinal('reopen')} />
       )}
     </PageWrap>
   );

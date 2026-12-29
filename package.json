@@ -1,0 +1,15 @@
+{
+  "name": "proctr",
+  "private": true,
+  "description": "PROCTR: one backend process serves the API, the website and the cheating detection service.",
+  "scripts": {
+    "setup": "npm install --prefix backend && npm install --prefix website && npm install --prefix Desktop && python -m pip install -r \"Cheating Detection/requirements.txt\"",
+    "make-cert": "npm run make-cert --prefix backend",
+    "build": "npm run build --prefix website",
+    "start": "npm run build && npm start --prefix backend",
+    "dev": "npm run dev --prefix backend",
+    "dev:website": "npm run dev --prefix website",
+    "desktop": "npm start --prefix Desktop",
+    "test": "npm test --prefix backend && node --test Desktop/test/certTrust.test.js Desktop/test/submissionQueue.test.js && cd \"Cheating Detection\" && python -m pytest -m \"not live_moss\" -q"
+  }
+}

@@ -2,7 +2,8 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { isSupabaseStorageConfigured, getStorageBuckets, uploadNewFile, signedStorageUrl, parseStorageUri } from '../service/supabaseStorage.js';
+import { isSupabaseStorageConfigured, getStorageBuckets, uploadNewFile, signedStorageUrl, parseStorageUri, isEncryptedBucket } from '../service/supabaseStorage.js';
+import { createFileLinkToken } from '../service/fileCrypto.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -201,7 +202,14 @@ export async function getFileUrl(req, fileOrPath) {
   if (!fileOrPath) return null;
 
   if (typeof fileOrPath === 'string') {
-    if (parseStorageUri(fileOrPath)) return signedStorageUrl(fileOrPath);
+    const location = parseStorageUri(fileOrPath);
+    if (location && isEncryptedBucket(location.bucket)) {
+      // Encrypted files are decrypted by this backend (routes/fileRoutes.js), never served by Supabase directly.
+      const host = req ? `${req.protocol}://${req.get('host')}` : 'http://localhost:5000';
+      const filename = `file${path.posix.extname(location.objectPath)}`;
+      return `${host}/api/files/${createFileLinkToken(fileOrPath, filename)}`;
+    }
+    if (location) return signedStorageUrl(fileOrPath);
     if (fileOrPath.startsWith('http://') || fileOrPath.startsWith('https://')) {
       return fileOrPath;
     }

@@ -251,11 +251,17 @@ code {
     z-index: 1000 !important;
   }
 
-  .resp-layout-container > .resp-sidebar + * {
+  .resp-layout-container > .resp-dashboard-content {
     width: calc(100% - 236px);
     margin-left: 236px;
     min-height: 100vh;
+    min-width: 0;
   }
+}
+
+.resp-dashboard-content {
+  flex: 1;
+  min-width: 0;
 }
 
 .resp-sidebar {
@@ -286,6 +292,11 @@ code {
 @media (max-width: 768px) {
   .resp-layout-container {
     flex-direction: column;
+  }
+
+  .resp-dashboard-content {
+    width: 100%;
+    margin-left: 0;
   }
   
   .resp-mobile-header {

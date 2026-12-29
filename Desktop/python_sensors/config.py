@@ -8,6 +8,7 @@ BASE_EXAM_DIR = r"C:\PROCTR_Exams" if sys.platform == "win32" else os.path.expan
 DEFAULT_WHITELISTED_PROCESSES = {
     # IDEs & Code Editors
     "code.exe",             # VS Code
+    "code - oss.exe",       # PROCTR exam editor (custom Code-OSS build)
     "antigravity.exe",       # Antigravity IDE
     "antigravity-ide.exe",   # Antigravity IDE
     "pycharm64.exe",        # PyCharm
@@ -37,6 +38,11 @@ DEFAULT_WHITELISTED_PROCESSES = {
     "explorer.exe",
     "conhost.exe",
     "svchost.exe",
+
+    # Exam question papers are often supplied as Word documents.  Word is an
+    # approved exam application, so it must stay available while the student
+    # is in the secure workspace.
+    "winword.exe",
 
     # Web Browsers (permitted for exam paper viewer and whitelisted docs)
     "chrome.exe",

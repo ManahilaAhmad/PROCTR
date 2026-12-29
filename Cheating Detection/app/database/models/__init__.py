@@ -1,0 +1,63 @@
+"""SQLAlchemy ORM models for examinations, submissions, MOSS runs, evidence, and reviews."""
+
+from app.database.models.detection import (
+    EvidenceRecord,
+    MossResult,
+    MossRun,
+    MossSubmissionGroup,
+    ProcessingError,
+    ProcessingJob,
+    QuestionWiseComparison,
+    ReviewHistory,
+    StudentPairComparison,
+    TeacherReview,
+)
+from app.database.models.exam import (
+    Examination,
+    ExaminationPaper,
+    Question,
+    QuestionBaseFile,
+)
+from app.database.models.submission import (
+    ExamParticipant,
+    ExtractedArchiveFile,
+    ExtractedCodeBlock,
+    ExtractedOutput,
+    ParsedDocument,
+    QuestionMapping,
+    ScreenshotReference,
+    Student,
+    Submission,
+    SubmissionManifest,
+    SubmissionVersion,
+    UploadedFile,
+)
+
+__all__ = [
+    "Examination",
+    "ExaminationPaper",
+    "Question",
+    "QuestionBaseFile",
+    "Student",
+    "ExamParticipant",
+    "Submission",
+    "SubmissionVersion",
+    "UploadedFile",
+    "ExtractedArchiveFile",
+    "ParsedDocument",
+    "ExtractedCodeBlock",
+    "ExtractedOutput",
+    "ScreenshotReference",
+    "QuestionMapping",
+    "SubmissionManifest",
+    "MossRun",
+    "MossSubmissionGroup",
+    "MossResult",
+    "StudentPairComparison",
+    "QuestionWiseComparison",
+    "EvidenceRecord",
+    "TeacherReview",
+    "ReviewHistory",
+    "ProcessingJob",
+    "ProcessingError",
+]

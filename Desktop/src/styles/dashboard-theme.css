@@ -160,10 +160,15 @@
   color: #1a2b4b;
   background: var(--workspace-bg);
   font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  overflow: hidden;
 }
 
 #view-student .app-shell,
-#view-teacher .app-shell { background: var(--workspace-bg); }
+#view-teacher .app-shell {
+  min-width: 0;
+  min-height: 0;
+  background: var(--workspace-bg);
+}
 
 #view-student .sidebar,
 #view-teacher .sidebar {
@@ -171,6 +176,8 @@
   border: 0;
   border-right: 1px solid rgba(255,255,255,.86);
   box-shadow: 8px 0 28px rgba(41,91,117,.12);
+  height: 100%;
+  overflow: hidden;
 }
 
 #view-student .sidebar-brand,
@@ -248,6 +255,11 @@
 
 #view-student .main-content,
 #view-teacher .main-content {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
   background:
     radial-gradient(circle at 16% 18%, rgba(255,255,255,.92), transparent 28%),
     radial-gradient(circle at 84% 12%, rgba(85,121,135,.16), transparent 24%),

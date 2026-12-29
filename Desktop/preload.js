@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('proctrAPI', {
-  apiBase: process.argv.find(arg => arg.startsWith('--proctr-api-base='))?.slice('--proctr-api-base='.length) || 'http://127.0.0.1:5000/api',
+  apiBase: process.argv.find(arg => arg.startsWith('--proctr-api-base='))?.slice('--proctr-api-base='.length) || 'https://127.0.0.1:5000/api',
   setSubmissionUser: user => ipcRenderer.invoke('set-submission-user', user),
   getSubmissionBackups: () => ipcRenderer.invoke('submission-backups'),
   finishExamWork: () => ipcRenderer.invoke('finish-exam-work'),
@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('proctrAPI', {
   launchProctrVSCode: (data) => ipcRenderer.invoke('launch-proctr-vscode', data),
   installStarterCode: (data) => ipcRenderer.invoke('install-starter-code', data),
   downloadExamPaper: (url) => ipcRenderer.invoke('download-exam-paper', url),
+  installExamPaper: (data) => ipcRenderer.invoke('install-exam-paper', data),
   openWorkspaceFolder: (path) => ipcRenderer.invoke('open-workspace-folder', path),
   openWordDocument: (data) => ipcRenderer.invoke('open-word-document', data),
   markExamEnded: (sessionCode) => ipcRenderer.invoke('mark-exam-ended', sessionCode),

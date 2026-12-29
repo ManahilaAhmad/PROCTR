@@ -1,5 +1,6 @@
 import pool from "../db.js";
 import ensureCoordinatorTimetableSchema from "../service/coordinatorTimetableSchema.js";
+import { assignCourseTeacherAsDefaultInvigilator } from "../service/defaultInvigilator.js";
 
 function isValidTime(value) {
     return /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(String(value || ''));
@@ -126,6 +127,7 @@ async function linkApprovedExamToTimetable(client, timetable) {
         `, [examId, timetable.lab_id, timetable.coordinator_id, timetable.exam_date, timetable.start_time, timetable.end_time]);
         scheduleId = createdSchedule.rows[0].schedule_id;
     }
+    await assignCourseTeacherAsDefaultInvigilator(client, scheduleId, examId);
     await client.query(`
         UPDATE coordinator_exam_timetable
         SET linked_exam_id=$1, linked_schedule_id=$2, updated_at=NOW()
@@ -146,6 +148,48 @@ async function linkApprovedExamToTimetable(client, timetable) {
         )
     `, [scheduleId, courseTeacherId]);
     return scheduleId;
+}
+
+// A coordinator timetable is a real invigilation duty immediately, even when
+// the paper has not reached HOD approval. Create the teacher-owned Draft exam
+// record now, link it to the timetable, and assign that course teacher. The
+// paper remains Draft and cannot be conducted until the normal HOD approval.
+async function materializeTimetableExam(client, timetable, teacherId) {
+    const existingExam = await client.query(`
+        SELECT exam_id
+        FROM exam
+        WHERE course_offering_id=$1 AND exam_type=$2 AND conducted_at IS NULL
+        ORDER BY exam_id DESC
+        LIMIT 1
+    `, [timetable.course_offering_id, timetable.exam_type]);
+
+    let examId = existingExam.rows[0]?.exam_id;
+    if (!examId) {
+        const createdExam = await client.query(`
+            INSERT INTO exam (course_offering_id,teacher_id,exam_type,total_marks,duration,status)
+            VALUES ($1,$2,$3,100,120,'Draft')
+            RETURNING exam_id
+        `, [timetable.course_offering_id, teacherId, timetable.exam_type]);
+        examId = createdExam.rows[0].exam_id;
+    }
+
+    const schedule = await client.query(`
+        INSERT INTO exam_schedule (exam_id,lab_id,coordinator_id,exam_date,start_time,end_time,status)
+        VALUES ($1,$2,$3,$4,$5,$6,'Published')
+        ON CONFLICT (exam_id) DO UPDATE
+        SET lab_id=EXCLUDED.lab_id,coordinator_id=EXCLUDED.coordinator_id,
+            exam_date=EXCLUDED.exam_date,start_time=EXCLUDED.start_time,
+            end_time=EXCLUDED.end_time,status='Published',updated_at=NOW()
+        RETURNING schedule_id
+    `, [examId, timetable.lab_id, timetable.coordinator_id, timetable.exam_date, timetable.start_time, timetable.end_time]);
+    const scheduleId = schedule.rows[0].schedule_id;
+    await assignCourseTeacherAsDefaultInvigilator(client, scheduleId, examId);
+    await client.query(`
+        UPDATE coordinator_exam_timetable
+        SET linked_exam_id=$1,linked_schedule_id=$2,updated_at=NOW()
+        WHERE timetable_id=$3
+    `, [examId, scheduleId, timetable.timetable_id]);
+    return { examId, scheduleId };
 }
 
 async function notifyTimetableRecipients(courseOfferingId, timetable, title = 'Exam Timetable Published') {
@@ -585,7 +629,7 @@ export const createIndependentTimetable = async (req, res) => {
             start_time,
             end_time
         };
-        await linkApprovedExamToTimetable(client, timetable);
+        await materializeTimetableExam(client, timetable, offering.rows[0].teacher_id);
         await client.query('COMMIT');
         timetableToNotify = timetable;
         res.status(201).json({ status: 'success', message: 'Exam timetable published independently of the exam paper review.', timetable });
@@ -1029,38 +1073,7 @@ export const createSchedule = async (req, res) => {
         // as invigilator
         // ==========================
 
-        const teacherResult = await pool.query(
-            `
-            SELECT e.teacher_id
-            FROM exam e
-            WHERE e.exam_id = $1
-            `,
-            [exam_id]
-        );
-
-        if (teacherResult.rows.length > 0) {
-
-            await pool.query(
-                `
-                INSERT INTO invigilator_assignment
-                (
-                    schedule_id,
-                    teacher_id,
-                    assignment_status
-                )
-                VALUES
-                (
-                    $1,
-                    $2,
-                    'Confirmed'
-                )
-                `,
-                [
-                    schedule_id,
-                    teacherResult.rows[0].teacher_id
-                ]
-            );
-        }
+        await assignCourseTeacherAsDefaultInvigilator(pool, schedule_id, exam_id);
 
         // Notify Teacher and Enrolled Students of the new exam timetable slot
         try {

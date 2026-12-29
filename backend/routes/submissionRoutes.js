@@ -19,6 +19,7 @@ import {
   requireSession,
 } from '../middleware/sessionAuth.js';
 import { requireExamAccessByBody } from '../middleware/examAuthorization.js';
+import { decryptDesktopBody } from '../middleware/transportEncryption.js';
 
 const router = express.Router();
 router.use(requireSession);
@@ -27,7 +28,7 @@ router.get('/receipt/:requestId', requireRole('student', 'admin'), getSubmission
 // Mounted at /api/submission
 
 // Desktop app → upload a student's work (auto at session end, or manual button)
-router.post('/upload', requireRole('student', 'admin'), requireOwnStudentBodyProfile(), requireExamAccessByBody('exam_id', 'participate'), uploadSubmission);
+router.post('/upload', requireRole('student', 'admin'), decryptDesktopBody, requireOwnStudentBodyProfile(), requireExamAccessByBody('exam_id', 'participate'), uploadSubmission);
 
 // Teacher browsing: labs (course_offerings) → students (roll numbers) → files
 router.get('/teacher/:teacherId/labs', requireOwnTeacherProfile(), getTeacherLabs);

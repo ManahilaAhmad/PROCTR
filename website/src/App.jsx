@@ -224,9 +224,11 @@ export default function App() {
             sidebarOpen={sidebarOpen}
             setSidebarOpen={setSidebarOpen}
           />
-          <ErrorBoundary>
-            {renderDashboardContent()}
-          </ErrorBoundary>
+          <main className="resp-dashboard-content">
+            <ErrorBoundary>
+              {renderDashboardContent()}
+            </ErrorBoundary>
+          </main>
         </div>
       );
     }

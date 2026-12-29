@@ -5,6 +5,8 @@ import { LANGUAGES, judge0Host, judge0Settings } from '../examChecking/judge0Cli
 import { aiAvailable, aiSettings } from '../examChecking/aiChecker.js';
 import { mergeQuestionSets, questionsFromFiles, suggestMarks } from '../examChecking/questionExtractor.js';
 import { expandSubmissionFiles } from '../examChecking/grader.js';
+import { INTEGRITY_DECISIONS } from '../examChecking/integrity.js';
+import { examIntegrity, studentLogSummary } from '../service/integrityService.js';
 
 // Exam checking. Teachers define questions with hidden stdin/stdout test cases;
 // submissions are compiled and run on Judge0, and marks follow the weighted pass rate.
@@ -73,7 +75,8 @@ async function requireExamOwner(req, exam) {
   return Number(teacherId);
 }
 
-async function loadOwnedExam(req) {
+/** Loads req.params.examId and checks the caller owns it. Also used by cheating detection. */
+export async function loadOwnedExam(req) {
   const exam = await getExam(req.params.examId);
   const teacherId = await requireExamOwner(req, exam);
   return { exam, teacherId };
@@ -451,15 +454,125 @@ export async function adjustEvaluation(req, res, next) {
   } finally { client.release(); }
 }
 
+/** Submissions of an exam with the identity fields the integrity score and mark sheet need. */
+async function examEvaluationRows(examId, evaluationId = null) {
+  const result = await pool.query(`
+    SELECT ev.evaluation_id, ss.student_id, st.registration_no, ev.question_results
+    FROM exam_checking_evaluation ev
+    JOIN student_submission ss ON ss.submission_id=ev.submission_id
+    JOIN student st ON st.student_id=ss.student_id
+    WHERE ev.exam_id=$1 AND ($2::bigint IS NULL OR ev.evaluation_id=$2)
+  `, [examId, evaluationId]);
+  return result.rows;
+}
+
 export async function finalizeEvaluation(req, res, next) {
   try {
     const { exam } = await loadOwnedExam(req);
+    const [row] = await examEvaluationRows(exam.exam_id, req.params.evaluationId);
+    if (!row) throw fail(404, 'No unfinalized evaluation was found.');
+    const { results } = await examIntegrity(exam.exam_id, [row]);
+    const integrity = results.get(Number(row.student_id));
+    let decision = req.body?.integrity_decision ? String(req.body.integrity_decision) : null;
+    if (decision && !INTEGRITY_DECISIONS[decision]) throw fail(400, 'Choose a valid academic-integrity decision.');
+    if (!decision) {
+      // Only a clear result may be released without the teacher's own integrity decision.
+      if (integrity.probability >= 30) {
+        throw fail(409, `Cheating probability for this student is ${integrity.probability}%. Open the review and choose an academic-integrity decision before releasing.`);
+      }
+      decision = 'CLEARED';
+    }
     const result = await pool.query(`UPDATE exam_checking_evaluation SET is_finalized=TRUE,
-        finalized_by=$3, finalized_at=NOW(), updated_at=NOW()
+        finalized_by=$3, finalized_at=NOW(), updated_at=NOW(),
+        integrity_probability=$4, integrity_decision=$5, integrity_snapshot=$6::jsonb
       WHERE evaluation_id=$1 AND exam_id=$2 AND is_finalized=FALSE RETURNING ${EVALUATION_COLUMNS}`,
-    [req.params.evaluationId, exam.exam_id, req.sessionUser.sub]);
+    [req.params.evaluationId, exam.exam_id, req.sessionUser.sub, integrity.probability, decision, JSON.stringify(integrity)]);
     if (!result.rowCount) throw fail(404, 'No unfinalized evaluation was found.');
     res.json({ status: 'success', evaluation: result.rows[0] });
+  } catch (error) { next(error); }
+}
+
+/** Fuzzy cheating probability and suggested marks for every checked submission of the exam. */
+export async function getExamIntegrity(req, res, next) {
+  try {
+    const { exam } = await loadOwnedExam(req);
+    const rows = await examEvaluationRows(exam.exam_id);
+    const { results, moss_available, moss_note } = await examIntegrity(exam.exam_id, rows);
+    res.json({
+      status: 'success',
+      moss_available,
+      moss_note,
+      decisions: INTEGRITY_DECISIONS,
+      evaluations: Object.fromEntries(rows.map(row => [row.evaluation_id, results.get(Number(row.student_id))])),
+    });
+  } catch (error) { next(error); }
+}
+
+/** Mark sheet: every student enrolled in the exam's course section, with marks and cheating probability. */
+export async function getMarkSheet(req, res, next) {
+  try {
+    const { exam } = await loadOwnedExam(req);
+    const header = await pool.query(`
+      SELECT e.exam_type, e.total_marks, c.course_code, c.course_title, s.section_name,
+             u.first_name || ' ' || u.last_name AS instructor_name
+      FROM exam e
+      JOIN course_offering co ON co.course_offering_id=e.course_offering_id
+      JOIN course c ON c.course_id=co.course_id
+      LEFT JOIN section s ON s.section_id=co.section_id
+      LEFT JOIN teacher t ON t.teacher_id=co.teacher_id
+      LEFT JOIN users u ON u.user_id=t.user_id
+      WHERE e.exam_id=$1
+    `, [exam.exam_id]);
+    const students = await pool.query(`
+      WITH roster AS (
+        SELECT en.student_id FROM enrollment en
+        JOIN exam e ON e.course_offering_id=en.course_offering_id
+        WHERE e.exam_id=$1 AND en.status <> 'Dropped'
+        UNION
+        SELECT student_id FROM student_submission WHERE exam_id=$1
+      )
+      SELECT st.student_id, st.registration_no, u.first_name || ' ' || u.last_name AS student_name,
+             ev.evaluation_id, ev.total_awarded_marks, ev.question_results, ev.is_finalized,
+             ev.integrity_probability, ev.integrity_decision, ss.submission_id
+      FROM roster r
+      JOIN student st ON st.student_id=r.student_id
+      JOIN users u ON u.user_id=st.user_id
+      LEFT JOIN LATERAL (
+        SELECT submission_id FROM student_submission WHERE exam_id=$1 AND student_id=st.student_id
+        ORDER BY submitted_at DESC NULLS LAST, submission_id DESC LIMIT 1
+      ) ss ON TRUE
+      LEFT JOIN exam_checking_evaluation ev ON ev.submission_id=ss.submission_id
+      ORDER BY st.registration_no
+    `, [exam.exam_id]);
+    // Results not finalized yet show the live (current) probability.
+    const live = students.rows.filter(row => row.evaluation_id && !row.is_finalized);
+    const { results } = live.length ? await examIntegrity(exam.exam_id, live) : { results: new Map() };
+    const info = header.rows[0] || {};
+    const rows = students.rows.map(row => {
+      const probability = row.is_finalized && row.integrity_probability !== null
+        ? Number(row.integrity_probability)
+        : results.get(Number(row.student_id))?.probability ?? null;
+      let status = 'Absent';
+      if (row.evaluation_id) status = row.is_finalized ? 'Final' : 'Not finalized';
+      else if (row.submission_id) status = 'Not checked';
+      return {
+        student_name: row.student_name,
+        roll_number: row.registration_no,
+        course_name: `${info.course_code} ${info.course_title}`.trim(),
+        instructor_name: info.instructor_name || '',
+        total_marks: Number(info.total_marks ?? exam.total_marks),
+        obtained_marks: row.evaluation_id ? Number(row.total_awarded_marks) : null,
+        cheating_probability: probability,
+        integrity_decision: row.is_finalized ? row.integrity_decision : null,
+        status,
+      };
+    });
+    res.json({
+      status: 'success',
+      exam: { exam_type: info.exam_type, course_code: info.course_code, course_title: info.course_title, section_name: info.section_name, instructor_name: info.instructor_name, total_marks: Number(info.total_marks ?? exam.total_marks) },
+      decisions: INTEGRITY_DECISIONS,
+      rows,
+    });
   } catch (error) { next(error); }
 }
 
@@ -493,7 +606,8 @@ export async function listOwnFinalResults(req, res, next) {
   try {
     const result = await pool.query(`
       SELECT ev.evaluation_id, ev.exam_id, ev.total_awarded_marks, ev.total_max_marks,
-             ev.question_results, ev.finalized_at, e.exam_type, c.course_code, c.course_title
+             ev.question_results, ev.finalized_at, ev.integrity_probability, ev.integrity_decision,
+             ev.integrity_snapshot, s.student_id, e.exam_type, c.course_code, c.course_title
       FROM exam_checking_evaluation ev
       JOIN student_submission ss ON ss.submission_id=ev.submission_id
       JOIN student s ON s.student_id=ss.student_id
@@ -503,9 +617,20 @@ export async function listOwnFinalResults(req, res, next) {
       WHERE s.user_id=$1 AND ev.is_finalized=TRUE
       ORDER BY ev.finalized_at DESC
     `, [req.sessionUser.sub]);
+    // Summarized security log: frozen at release, or worked out now for older releases.
+    const summaries = await Promise.all(result.rows.map(row => (Array.isArray(row.integrity_snapshot?.log_summary)
+      ? row.integrity_snapshot.log_summary
+      : studentLogSummary(row.exam_id, row.student_id).catch(() => null))));
     res.json({
       status: 'success',
-      results: result.rows.map(row => ({ ...row, question_results: studentView(row.question_results) })),
+      results: result.rows.map(({ integrity_snapshot: _snapshot, student_id: _studentId, ...row }, index) => ({
+        ...row,
+        log_summary: summaries[index],
+        question_results: studentView(row.question_results),
+        // Students see the probability, the decision and the log summary, never raw log lines or MOSS evidence.
+        integrity_probability: row.integrity_probability === null ? null : Number(row.integrity_probability),
+        integrity_decision_label: INTEGRITY_DECISIONS[row.integrity_decision] || null,
+      })),
     });
   } catch (error) { next(error); }
 }

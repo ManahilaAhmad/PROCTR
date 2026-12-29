@@ -1,13 +1,33 @@
 /**
  * app.js — Main Application Entry Point (Renderer Process)
- * Connected to Express.js Backend (http://localhost:5000/api) & Neon PostgreSQL
+ * Connected to Express.js Backend (https://localhost:5000/api) & Neon PostgreSQL
  */
 
 // Electron supplies a LAN backend address when PROCTR_API_BASE is set by the
 // network launcher.  Normal `npm start` remains deliberately local for
 // development, demonstrations, and single-laptop testing.
-const API_BASE = window.proctrAPI?.apiBase || 'http://127.0.0.1:5000/api';
-const SOCKET_BASE = API_BASE.replace(/\/api\/?$/, ''); // http://localhost:5000
+const API_BASE = window.proctrAPI?.apiBase || 'https://127.0.0.1:5000/api';
+const SOCKET_BASE = API_BASE.replace(/\/api\/?$/, ''); // https://localhost:5000
+
+// Double-click protection: a second click on the same button, or a second submit of the
+// same form, within 400 ms of the first is ignored before any handler runs.
+(() => {
+  const REPEAT_MS = 400;
+  const last = new WeakMap();
+  const tooSoon = element => {
+    const now = Date.now();
+    const previous = last.get(element) || 0;
+    last.set(element, now);
+    return now - previous < REPEAT_MS;
+  };
+  document.addEventListener('click', event => {
+    const button = event.target instanceof Element ? event.target.closest('button, [role="button"], input[type="submit"]') : null;
+    if (button && tooSoon(button)) { event.preventDefault(); event.stopImmediatePropagation(); }
+  }, true);
+  document.addEventListener('submit', event => {
+    if (event.target instanceof HTMLFormElement && tooSoon(event.target)) { event.preventDefault(); event.stopImmediatePropagation(); }
+  }, true);
+})();
 
 // Attach the signed login session to every backend request while leaving
 // downloads or other third-party URLs untouched.
@@ -107,6 +127,7 @@ function handleLiveViolationPush(v) {
 let currentRole = 'student'; // 'student' | 'teacher'
 let currentUser = null;
 let currentSessionId = null;
+let studentExamCanExit = false;
 let violationCount = 0;
 
 // Default whitelist items
@@ -352,6 +373,10 @@ async function revokeDesktopSession() {
 }
 
 document.getElementById('student-logout').addEventListener('click', async () => {
+  if (window.activeSessionCode && !studentExamCanExit) {
+    alert('You cannot log out while an exam is active. Submit your work and use Leave Exam, or wait for the invigilator to end the session.');
+    return;
+  }
   if (window.proctrAPI && window.proctrAPI.stopSensors) window.proctrAPI.stopSensors();
   await revokeDesktopSession();
   currentUser = null;
@@ -377,6 +402,10 @@ document.getElementById('teacher-logout').addEventListener('click', async () => 
 // ─── SIDEBAR NAVIGATION ───────────────────────────────────────────
 document.querySelectorAll('#view-student .nav-item').forEach(btn => {
   btn.addEventListener('click', () => {
+    if (window.activeSessionCode && !studentExamCanExit) {
+      alert('Navigation is locked while your exam is active. Submit your work and use Leave Exam, or wait for the invigilator to end the session.');
+      return;
+    }
     const section = 'section-' + btn.dataset.section;
     showSection(section, document.querySelectorAll('#view-student .nav-item'));
     if (section === 'section-s-submission') loadStudentSubmittedWork();
@@ -1423,6 +1452,7 @@ if (joinExamForm) {
       window.activeSessionId = sessionObj.session_id || joinData.session_id || null;
       window.activeSessionCode = examCode;
       window.activeExamId = sessionObj.examId || null;
+      studentExamCanExit = false;
       autoSubmitTriggered = false; // fresh exam session — allow auto-submit to fire again
       starterCodeInstalledForSession = null;
       questionPaperLoadedForSession = null;
@@ -1528,7 +1558,7 @@ function waitForNetworkApproval(requestId) {
   networkApprovalPollInterval = setInterval(check, 2000);
 }
 
-async function loadQuestionPaperPreview(iframe, paperUrl, sessionCode) {
+async function loadQuestionPaperPreview(iframe, paperUrl, sessionCode, originalName) {
   const parsed = new URL(paperUrl, SOCKET_BASE);
   const hostname = parsed.hostname.toLowerCase();
   const isBackend = parsed.origin === new URL(SOCKET_BASE).origin;
@@ -1537,7 +1567,10 @@ async function loadQuestionPaperPreview(iframe, paperUrl, sessionCode) {
   if (!isBackend && !isCloudinary && !isSupabaseStorage) throw new Error('Question paper uses an untrusted file location.');
 
   let blob;
+  // Encrypted exam files: the main process downloads them encrypted and verifies the server signature.
+  const isEncryptedBackendFile = isBackend && parsed.pathname.startsWith('/api/files/');
   try {
+    if (isEncryptedBackendFile) throw new Error('Use the encrypted download.');
     const response = await fetch(parsed.toString());
     if (!response.ok) throw new Error(`Question paper download returned HTTP ${response.status}.`);
     blob = await response.blob();
@@ -1545,7 +1578,7 @@ async function loadQuestionPaperPreview(iframe, paperUrl, sessionCode) {
     // Cloudinary is already trusted above. Electron's main process uses the
     // same controlled downloader as starter-code delivery, which is useful
     // when the renderer's network policy blocks an otherwise valid PDF.
-    if ((!isCloudinary && !isSupabaseStorage) || !window.proctrAPI?.downloadExamPaper) throw fetchError;
+    if ((!isCloudinary && !isSupabaseStorage && !isEncryptedBackendFile) || !window.proctrAPI?.downloadExamPaper) throw fetchError;
     const downloaded = await window.proctrAPI.downloadExamPaper(parsed.toString());
     if (!downloaded || downloaded.status !== 'success' || !downloaded.contentBase64) {
       throw new Error(downloaded?.message || 'Question paper could not be downloaded.');
@@ -1553,14 +1586,26 @@ async function loadQuestionPaperPreview(iframe, paperUrl, sessionCode) {
     const bytes = Uint8Array.from(atob(downloaded.contentBase64), char => char.charCodeAt(0));
     blob = new Blob([bytes], { type: 'application/pdf' });
   }
-  const fileName = decodeURIComponent(parsed.pathname.split('/').pop() || 'question-paper');
+  const fileName = String(originalName || decodeURIComponent(parsed.pathname.split('/').pop() || 'question-paper'))
+    .split(/[\\/]/).pop() || 'question-paper';
+  let localPaper = null;
+  if (activeWorkspacePath && window.proctrAPI?.installExamPaper) {
+    const installed = await window.proctrAPI.installExamPaper({
+      workspacePath: activeWorkspacePath,
+      fileUrl: parsed.toString(),
+      originalName: fileName
+    });
+    if (!installed || installed.status !== 'success') {
+      throw new Error(installed?.message || 'Question paper could not be saved to the exam workspace.');
+    }
+    localPaper = installed;
+  }
   // Cloudinary raw files occasionally arrive as application/octet-stream.
   // Only PDF is previewed in Chromium; every other file is downloaded with a
   // clear message instead of leaving a blank iframe (especially Word files).
   const isPdf = /\.pdf$/i.test(fileName) || /application\/pdf/i.test(blob.type);
   if (!isPdf) {
-    await downloadAuthenticatedResource(parsed.toString(), fileName);
-    iframe.srcdoc = '<html><body style="font-family:Segoe UI,sans-serif;padding:32px;color:#0f172a"><h3>Question paper downloaded</h3><p>Open the downloaded file using the approved exam application. The paper was fetched securely without sharing its URL with a third-party viewer.</p></body></html>';
+    iframe.srcdoc = `<html><body style="font-family:Segoe UI,sans-serif;padding:32px;color:#0f172a"><h3>Question paper is ready</h3><p>The paper was saved securely in <strong>QuestionPaper</strong> inside your exam workspace. Open it with Microsoft Word or the approved exam application.</p><p style="color:#475569">${escapeHtmlJS(localPaper?.paperPath || 'Open Exam Workspace Folder → QuestionPaper')}</p></body></html>`;
   } else {
     const objectUrl = URL.createObjectURL(blob);
     iframe.src = `${objectUrl}#toolbar=0&navpanes=0&scrollbar=1`;
@@ -1593,10 +1638,21 @@ function startStudentSessionPoll(sessionCode) {
         // Auto-submit whatever's in the workspace the moment the session ends
         if (!autoSubmitTriggered) {
           autoSubmitTriggered = true;
-          performExamSubmission('AUTO').then(r => {
-            console.log('[AutoSubmit] Session ended:', r);
-            if (r?.status === 'success') enableLeaveExamButton();
-          });
+          void (async () => {
+            try {
+              const result = await performExamSubmission('AUTO');
+              console.log('[AutoSubmit] Session ended:', result);
+            } catch (error) {
+              console.warn('[AutoSubmit] Submission could not be confirmed:', error.message);
+            } finally {
+            // The live session is over, so retain a local backup if needed and
+            // release Electron's close lock even when Cloudinary is retrying.
+              const finalization = await window.proctrAPI?.finishExamWork?.();
+              if (finalization?.status === 'error') console.warn('[AutoSubmit] Could not finalize local exam work:', finalization.message);
+              studentExamCanExit = true;
+              enableLeaveExamButton();
+            }
+          })();
         }
 
         const statusEl = document.getElementById('exam-status-text');
@@ -1626,7 +1682,7 @@ function startStudentSessionPoll(sessionCode) {
             }
 
             try {
-              await loadQuestionPaperPreview(iframe, paperUrl, sessionCode);
+              await loadQuestionPaperPreview(iframe, paperUrl, sessionCode, session.examPaperName);
             } catch (error) {
               questionPaperLoadedForSession = sessionCode;
               iframe.srcdoc = `<html><body style="font-family:Segoe UI,sans-serif;padding:32px;color:#991b1b"><h3>Unable to open question paper</h3><p>${escapeHtmlJS(error.message)}</p></body></html>`;
@@ -1823,6 +1879,9 @@ async function leaveStudentExamEnvironment() {
   if (studentLocalCountdown) clearInterval(studentLocalCountdown);
   if (window.proctrAPI?.stopSensors) await window.proctrAPI.stopSensors();
   if (window.proctrAPI?.setScreenProtection) await window.proctrAPI.setScreenProtection(false);
+  const finalization = await window.proctrAPI?.finishExamWork?.();
+  if (finalization?.status === 'error') throw new Error(finalization.message || 'Could not safely finalize your local submission backup.');
+  studentExamCanExit = true;
   const leaveButton = document.getElementById('btn-leave-exam');
   if (leaveButton) leaveButton.style.display = 'none';
   window.activeSessionCode = null;
@@ -1875,8 +1934,13 @@ if (submitExamBtn) {
       submitExamBtn.textContent = 'Submit Solution';
       if (status) {
         status.textContent = result.message || 'Submission failed — you can try again.';
+        const rawMessage = String(result.message || '');
+        const backendOffline = /ECONNREFUSED|backend server|fetch failed|network error/i.test(rawMessage);
+        if (backendOffline) {
+          status.textContent = 'Submission is safely backed up on this PC. The backend is offline; start it and this submission will retry automatically.';
+        }
         status.style.display = 'block';
-        status.style.color = '#dc2626';
+        status.style.color = backendOffline ? '#b45309' : '#dc2626';
       }
     }
   });
@@ -2411,7 +2475,13 @@ if (addWlBtn) {
 // ─── SENSOR EVENT HANDLER (IPC from Python background engine) ──────
 function addViolationCard(v, feedId, counterId, persist = true, increment = true) {
   const feed = document.getElementById(feedId);
-  if (!feed) return;
+  // Student machines do not contain the teacher's live-feed element. The
+  // violation must still be persisted so Socket.IO/polling can show it to the
+  // invigilator; only the optional local card rendering is skipped.
+  if (!feed) {
+    logViolationToDB(v);
+    return;
+  }
 
   const empty = feed.querySelector('.empty-state');
   if (empty) empty.remove();
@@ -2454,7 +2524,7 @@ async function logViolationToDB(v) {
   const payload = {
     session_id: window.activeSessionId || null,
     session_code: window.activeSessionCode || activeInvigilationCode || null,
-    student_id: currentUser?.studentId || currentUser?.id || 101,
+    student_id: currentUser?.studentId || currentUser?.userId || currentUser?.id || 101,
     violation_code: v.code || 'H0',
     title: v.title || 'Security Violation',
     description: v.detected_value ? `${v.description || ''} | ${v.detected_value}` : (v.description || ''),
@@ -2482,6 +2552,22 @@ async function logViolationToDB(v) {
 
 if (window.proctrAPI) {
   window.proctrAPI.onSensorEvent((payload) => {
+    // Every OS sensor (USB, clipboard, application, DNS, LAN, and filesystem)
+    // reports violations through this IPC bridge.  Without this branch the
+    // event reached Electron but was never persisted or shown to the teacher.
+    if (payload?.type === 'VIOLATION_ALERT') {
+      addViolationCard({
+        code: payload.code || 'H0',
+        title: payload.title || 'Security Violation',
+        severity: payload.severity || 'HIGH',
+        description: payload.description || 'OS security sensor detected a violation.',
+        detected_value: payload.detected_value || '',
+        event_key: payload.event_key || '',
+        timestamp: payload.timestamp || new Date().toISOString(),
+      });
+      return;
+    }
+
     if (payload.type === 'SENSOR_SYSTEM_START') {
       const ws = document.getElementById('stat-workspace');
       if (ws && payload.workspace_dir) ws.textContent = payload.workspace_dir;
