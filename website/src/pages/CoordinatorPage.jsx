@@ -93,7 +93,7 @@ export default function CoordinatorPage({ activePage, user }) {
 
   const [schedExam, setSchedExam] = useState("");
   const [schedOffering, setSchedOffering] = useState("");
-  const [schedExamType, setSchedExamType] = useState("LabMid");
+  const [schedExamType, setSchedExamType] = useState("");
   const [schedDate, setSchedDate] = useState("");
   const [schedLab, setSchedLab] = useState("");
   const [schedStartTime, setSchedStartTime] = useState("09:00");
@@ -175,7 +175,7 @@ export default function CoordinatorPage({ activePage, user }) {
   function openScheduleModal() {
     setEditingScheduleId(null);
     setEditingIndependentSchedule(false);
-    setSchedExam(""); setSchedOffering(""); setSchedExamType("LabMid"); setSchedDate(""); setSchedLab("");
+    setSchedExam(""); setSchedOffering(""); setSchedExamType(""); setSchedDate(""); setSchedLab("");
     setSchedStartTime("09:00"); setSchedEndTime("10:30");
     setShowSchedule(true);
   }
@@ -204,7 +204,7 @@ export default function CoordinatorPage({ activePage, user }) {
   function confirmSchedule() {
     if (isSubmitting) return;
     const isIndependent = editingScheduleId == null || editingIndependentSchedule;
-    if ((isIndependent ? !schedOffering : !schedExam) || !schedLab || !schedDate || !schedStartTime || !schedEndTime) {
+    if ((isIndependent ? !schedOffering || !schedExamType : !schedExam) || !schedLab || !schedDate || !schedStartTime || !schedEndTime) {
       alert("Please fill all scheduling fields.");
       return;
     }
@@ -389,6 +389,8 @@ export default function CoordinatorPage({ activePage, user }) {
   const safeLabs     = (Array.isArray(labs) ? labs : []).filter(Boolean);
   const safeApproved = (Array.isArray(approvedExams) ? approvedExams : []).filter(Boolean);
   const safeOfferings = (Array.isArray(schedulableOfferings) ? schedulableOfferings : []).filter(Boolean);
+  const openOfferings = editingScheduleId != null ? safeOfferings
+    : safeOfferings.filter(o => !o.scheduled_types?.includes(schedExamType));
   const groupedSchedule = (() => {
     const programs = new Map();
     const sortedSchedule = [...safeSchedule].sort((a, b) => {
@@ -467,18 +469,22 @@ export default function CoordinatorPage({ activePage, user }) {
                   );
                 })}
             </Select> : <>
-              <Select label="Program / Batch / Section / Course" value={schedOffering} onChange={(e) => setSchedOffering(e.target.value)} disabled={editingIndependentSchedule}>
-                <option value="">{safeOfferings.length ? "Select a course offering..." : "No course offerings available"}</option>
-                {safeOfferings.map(offering => (
+              <Select label="Exam Type" value={schedExamType} onChange={(e) => { setSchedExamType(e.target.value); setSchedOffering(""); }} disabled={editingIndependentSchedule}>
+                <option value="">Select exam type...</option>
+                <option value="LabMid">Lab Mid</option>
+                <option value="LabFinal">Lab Final</option>
+              </Select>
+              <Select label="Program / Batch / Section / Course" value={schedOffering} onChange={(e) => setSchedOffering(e.target.value)} disabled={editingIndependentSchedule || !schedExamType}>
+                <option value="">
+                  {!schedExamType ? "Select an exam type first"
+                    : openOfferings.length ? "Select a course offering..."
+                    : `All courses are scheduled for ${schedExamType === "LabMid" ? "mids" : "finals"}`}
+                </option>
+                {openOfferings.map(offering => (
                   <option key={offering.course_offering_id} value={offering.course_offering_id}>
                     {offering.program_code} · {offering.batch_name} · Section {offering.section_name} · {offering.course_code} — {offering.course_title}
                   </option>
                 ))}
-              </Select>
-              <Select label="Exam Type" value={schedExamType} onChange={(e) => setSchedExamType(e.target.value)} disabled={editingIndependentSchedule}>
-                <option value="LabMid">Lab Mid</option>
-                <option value="LabFinal">Lab Final</option>
-                <option value="LabPractical">Lab Practical</option>
               </Select>
             </>}
             <Input label="Date" type="date" min={new Date().toISOString().split('T')[0]} value={schedDate} onChange={(e) => setSchedDate(e.target.value)} />

@@ -122,7 +122,9 @@ test('uploads private raw buffers and persists empty files as metadata', async t
   for (const { options } of uploads) {
     assert.equal(options.resource_type, 'raw');
     assert.equal(options.type, 'authenticated');
-    assert.equal(options.overwrite, false);
+    // Each asset has a fresh UUID name, so overwrite only makes a retried upload
+    // replace its own first attempt instead of creating a duplicate.
+    assert.equal(options.overwrite, true);
     assert.ok(options.public_id.startsWith(`${manifest.folder}/`));
   }
   assert.match(manifest.files[0].public_id, /\.py$/);

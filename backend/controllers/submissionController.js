@@ -695,7 +695,11 @@ export const downloadReport = async (req, res) => {
     if (result.rows.length === 0) {
       return res.status(404).json({ status: 'error', message: 'Submission not found.' });
     }
-    if (req.sessionUser?.role !== 'admin' && (String(result.rows[0].teacher_id) !== String(teacherId)
+    // A missing session must never "match" a missing teacher user id.
+    if (!req.sessionUser?.sub) {
+      return res.status(403).json({ status: 'error', message: 'You do not have access to this report.' });
+    }
+    if (req.sessionUser.role !== 'admin' && (String(result.rows[0].teacher_id) !== String(teacherId)
         || String(result.rows[0].teacher_user_id) !== String(req.sessionUser?.sub))) {
       return res.status(403).json({ status: 'error', message: 'You do not have access to this report.' });
     }

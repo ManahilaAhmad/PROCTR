@@ -46,7 +46,7 @@ async function ensureIndependentTimetableLinks() {
             let exam = await client.query(`
                 SELECT exam_id, teacher_id
                 FROM exam
-                WHERE course_offering_id=$1 AND exam_type=$2
+                WHERE course_offering_id=$1 AND exam_type=$2 AND conducted_at IS NULL
                 ORDER BY exam_id DESC
                 LIMIT 1
             `, [timetable.course_offering_id, timetable.exam_type]);
@@ -100,7 +100,7 @@ async function linkApprovedExamToTimetable(client, timetable) {
     const examResult = await client.query(`
         SELECT exam_id, teacher_id
         FROM exam
-        WHERE course_offering_id=$1 AND exam_type=$2
+        WHERE course_offering_id=$1 AND exam_type=$2 AND conducted_at IS NULL
         ORDER BY exam_id DESC
         LIMIT 1
     `, [timetable.course_offering_id, timetable.exam_type]);
@@ -305,7 +305,19 @@ export const getSchedulableOfferings = async (req, res) => {
                    p.program_id, p.program_name, p.program_code,
                    b.batch_id, b.batch_name,
                    s.section_id, s.section_name,
-                   u.first_name || ' ' || u.last_name AS teacher_name
+                   u.first_name || ' ' || u.last_name AS teacher_name,
+                   ARRAY(
+                       SELECT cet.exam_type FROM coordinator_exam_timetable cet
+                       LEFT JOIN exam e ON e.exam_id=cet.linked_exam_id
+                       WHERE cet.course_offering_id=co.course_offering_id
+                         AND cet.status='Published' AND NOT cet.is_archived
+                         AND e.conducted_at IS NULL
+                       UNION
+                       SELECT e.exam_type FROM exam e
+                       JOIN exam_schedule es ON es.exam_id=e.exam_id
+                       WHERE e.course_offering_id=co.course_offering_id
+                         AND es.status <> 'Cancelled' AND e.conducted_at IS NULL
+                   )::text[] AS scheduled_types
             FROM course_offering co
             JOIN course c ON c.course_id=co.course_id
             JOIN program p ON p.program_id=c.program_id
@@ -364,7 +376,7 @@ export const getSchedule = async (req, res) => {
                 LEFT JOIN invigilator_assignment ia ON ia.schedule_id=es.schedule_id
                 LEFT JOIN teacher t_inv ON t_inv.teacher_id=ia.teacher_id
                 LEFT JOIN users u_inv ON u_inv.user_id=t_inv.user_id
-                WHERE cet.status='Published' AND ($1::int IS NULL OR p.department_id=$1)
+                WHERE cet.status='Published' AND NOT cet.is_archived AND ($1::int IS NULL OR p.department_id=$1)
             `, [departmentId]),
             pool.query(`
                 SELECT es.schedule_id, NULL::int AS timetable_id, es.schedule_id AS linked_schedule_id,
@@ -392,7 +404,7 @@ export const getSchedule = async (req, res) => {
                   AND es.status <> 'Cancelled'
                   AND NOT EXISTS (
                     SELECT 1 FROM coordinator_exam_timetable cet
-                    WHERE cet.linked_schedule_id=es.schedule_id
+                    WHERE cet.linked_schedule_id=es.schedule_id AND NOT cet.is_archived
                   )
             `, [departmentId])
         ]);
@@ -427,7 +439,7 @@ export const getSchedule = async (req, res) => {
 
 export const createIndependentTimetable = async (req, res) => {
     const { course_offering_id, exam_type, lab_id, exam_date, start_time, end_time } = req.body;
-    const examTypes = ['LabMid', 'LabFinal', 'LabPractical'];
+    const examTypes = ['LabMid', 'LabFinal'];
     const [year, month, day] = String(exam_date || '').split('-').map(Number);
     const requestedDate = new Date(year, month - 1, day);
     const validDate = /^\d{4}-\d{2}-\d{2}$/.test(String(exam_date || '')) &&
@@ -482,12 +494,21 @@ export const createIndependentTimetable = async (req, res) => {
             return res.status(403).json({ status: 'error', message: 'No coordinator is assigned to this department.' });
         }
 
+        // Archiving keeps a conducted exam's history while freeing its slot.
+        await client.query(`
+            UPDATE coordinator_exam_timetable cet SET is_archived=TRUE, updated_at=NOW()
+            FROM exam e
+            WHERE e.exam_id=cet.linked_exam_id AND e.conducted_at IS NOT NULL
+              AND cet.course_offering_id=$1 AND cet.exam_type=$2
+        `, [course_offering_id, exam_type]);
+
         const duplicate = await client.query(`
             SELECT 1 FROM coordinator_exam_timetable
-            WHERE course_offering_id=$1 AND exam_type=$2 AND status='Published'
+            WHERE course_offering_id=$1 AND exam_type=$2 AND status='Published' AND NOT is_archived
             UNION ALL
             SELECT 1 FROM exam e JOIN exam_schedule es ON es.exam_id=e.exam_id
             WHERE e.course_offering_id=$1 AND e.exam_type=$2 AND es.status <> 'Cancelled'
+              AND e.conducted_at IS NULL
             LIMIT 1
         `, [course_offering_id, exam_type]);
         if (duplicate.rowCount) {
@@ -536,7 +557,7 @@ export const createIndependentTimetable = async (req, res) => {
         const existingExam = await client.query(`
             SELECT exam_id
             FROM exam
-            WHERE course_offering_id=$1 AND exam_type=$2
+            WHERE course_offering_id=$1 AND exam_type=$2 AND conducted_at IS NULL
             ORDER BY exam_id DESC
             LIMIT 1
         `, [course_offering_id, exam_type]);

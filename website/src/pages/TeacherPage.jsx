@@ -390,7 +390,6 @@ export default function TeacherPage({ activePage, setPage, user }) {
                 <option value="">Select exam type…</option>
                 <option value="LabMid">Lab Mid</option>
                 <option value="LabFinal">Lab Final</option>
-                <option value="LabPractical">Lab Practical</option>
               </select>
             </div>
 

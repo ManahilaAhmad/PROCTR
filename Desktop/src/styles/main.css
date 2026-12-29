@@ -578,8 +578,10 @@ body {
 .main-content {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   background: var(--grey-50);
   padding: 28px 32px;
+  min-width: 0;
 }
 
 .content-section        { display: none; }
@@ -987,6 +989,16 @@ body {
   .sidebar-nav { display: flex; overflow-x: auto; gap: 4px; }
   .stats-row { grid-template-columns: 1fr; }
 }
+
+/* ── Overflow-safe flex children ─────────────────── */
+.app-shell > .sidebar,
+.app-shell > .main-content { min-width: 0; }
+
+/* ── Responsive images / iframes ─────────────────── */
+.main-content img,
+.main-content iframe { max-width: 100%; }
+
+.main-content .btn-secondary { white-space: nowrap; }
 
 /* ─── SUBMISSION / SUBMITTED-WORK FOLDER BROWSER ───────────────── */
 .breadcrumb-bar {

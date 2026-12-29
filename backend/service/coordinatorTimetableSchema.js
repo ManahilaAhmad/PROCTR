@@ -27,9 +27,20 @@ export default async function ensureCoordinatorTimetableSchema() {
       );
       ALTER TABLE coordinator_exam_timetable
         DROP CONSTRAINT IF EXISTS coordinator_exam_timetable_course_offering_id_exam_type_key;
-      CREATE UNIQUE INDEX IF NOT EXISTS unique_published_coordinator_exam_timetable
+      ALTER TABLE coordinator_exam_timetable ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
+      DROP INDEX IF EXISTS unique_published_coordinator_exam_timetable;
+      CREATE UNIQUE INDEX unique_published_coordinator_exam_timetable
         ON coordinator_exam_timetable (course_offering_id, exam_type)
-        WHERE status = 'Published';
+        WHERE status = 'Published' AND NOT is_archived;
+      -- Live session rows are reused per course code, so "conducted" is stored on the exam.
+      ALTER TABLE exam ADD COLUMN IF NOT EXISTS conducted_at TIMESTAMPTZ NULL;
+      DO $$ BEGIN
+        IF to_regclass('live_exam_session') IS NOT NULL THEN
+          UPDATE exam SET conducted_at=NOW()
+          WHERE conducted_at IS NULL AND exam_id IN
+            (SELECT exam_id FROM live_exam_session WHERE status IN ('ENDED','COMPLETED'));
+        END IF;
+      END $$;
       UPDATE exam e
       SET is_timetable_placeholder=TRUE
       FROM coordinator_exam_timetable cet

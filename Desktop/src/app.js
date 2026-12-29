@@ -465,16 +465,29 @@ async function loadStudentData(userId) {
   scheduleStudentPoll(userId);
 }
 
+// A request still in flight when the student logs out must not restart
+// polling under whoever signs in next in this window.
+function isStudentSignedIn(userId) {
+  return currentRole === 'student' && String(currentUser?.userId) === String(userId);
+}
+
 function scheduleStudentPoll(userId) {
   if (studentSchedulePollInterval) clearInterval(studentSchedulePollInterval);
+  studentSchedulePollInterval = null;
+  if (!isStudentSignedIn(userId)) return;
   // Base interval: 5s when working, up to 30s after repeated failures
   const interval = Math.min(5000 + studentScheduleFailCount * 5000, 30000);
   studentSchedulePollInterval = setInterval(() => fetchStudentScheduleData(userId), interval);
 }
 
 async function fetchStudentScheduleData(userId) {
+  if (!isStudentSignedIn(userId)) {
+    scheduleStudentPoll(userId); // stops the timer
+    return;
+  }
   try {
     const res = await fetch(`${API_BASE}/student/${userId}/schedule`);
+    if (!isStudentSignedIn(userId)) return;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const schedule = data.schedule || [];
@@ -606,39 +619,56 @@ function renderEnrolledCoursesGrid(schedule) {
 }
 
 // ─── FETCH LIVE TEACHER DATA FROM DB ──────────────────────────────
-async function loadTeacherData(userId) {
+let teacherScheduleRetryTimer = null;
+
+async function loadTeacherData(userId, attempt = 1) {
   const connectedEl = document.getElementById('stat-connected');
-  if (connectedEl) connectedEl.textContent = '0';
+  if (connectedEl && attempt === 1) connectedEl.textContent = '0';
+  if (teacherScheduleRetryTimer) { clearTimeout(teacherScheduleRetryTimer); teacherScheduleRetryTimer = null; }
+  const stillSignedIn = () => currentRole === 'teacher' && String(currentUser?.userId) === String(userId);
 
-  try {
-    // Run both network requests concurrently so teacher dashboard loads instantly
-    const [activeResult, scheduleResult] = await Promise.allSettled([
-      fetch(`${API_BASE}/desktop/sessions/active`),
-      fetch(`${API_BASE}/teacher/${userId}/schedule`)
-    ]);
+  // Run both network requests concurrently so teacher dashboard loads instantly
+  const [activeResult, scheduleResult] = await Promise.allSettled([
+    fetch(`${API_BASE}/desktop/sessions/active`),
+    fetch(`${API_BASE}/teacher/${userId}/schedule`)
+  ]);
+  if (!stillSignedIn()) return;
 
-    // Handle Active Sessions Count
-    if (activeResult.status === 'fulfilled' && activeResult.value.ok) {
-      const activeData = await activeResult.value.json();
-      if (connectedEl) connectedEl.textContent = String(activeData.count || 0);
-    }
-
-    // Handle Teacher Schedule
-    if (scheduleResult.status === 'fulfilled' && scheduleResult.value.ok) {
-      const data = await scheduleResult.value.json();
-      renderTeacherScheduleTable(data.schedule || []);
-    } else {
-      renderTeacherScheduleTable([]);
-    }
-  } catch (err) {
-    console.warn('Teacher data load error:', err.message);
-    renderTeacherScheduleTable([]);
+  // Handle Active Sessions Count
+  if (activeResult.status === 'fulfilled' && activeResult.value.ok) {
+    const activeData = await activeResult.value.json().catch(() => ({}));
+    if (connectedEl) connectedEl.textContent = String(activeData.count || 0);
   }
+
+  // Handle Teacher Schedule. A failed request is not the same as "no exams":
+  // say the server could not be reached and try again shortly.
+  if (scheduleResult.status === 'fulfilled' && scheduleResult.value.ok) {
+    const data = await scheduleResult.value.json().catch(() => ({}));
+    renderTeacherScheduleTable(data.schedule || []);
+    return;
+  }
+  const status = scheduleResult.status === 'fulfilled' ? scheduleResult.value.status : 0;
+  console.warn('Teacher schedule load failed:', status || scheduleResult.reason?.message);
+  if (status === 401) {
+    renderTeacherScheduleTable(null, 'Your login has expired. Please sign out and sign in again.');
+    return;
+  }
+  const delay = Math.min(30000, 3000 * attempt);
+  renderTeacherScheduleTable(null, `Could not load your exams from the server. Retrying in ${Math.round(delay / 1000)} seconds…`);
+  teacherScheduleRetryTimer = setTimeout(() => {
+    teacherScheduleRetryTimer = null;
+    if (stillSignedIn()) loadTeacherData(userId, attempt + 1);
+  }, delay);
 }
 
-function renderTeacherScheduleTable(schedule) {
+function renderTeacherScheduleTable(schedule, errorMessage = '') {
   const tbody = document.getElementById('teacher-schedule-tbody');
   if (!tbody) return;
+
+  if (errorMessage) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:#b45309; padding:32px;">${escapeHtmlJS(errorMessage)}</td></tr>`;
+    return;
+  }
 
   if (!schedule || schedule.length === 0) {
     tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; color:#94a3b8; padding:32px;">No assigned exams found in database.</td></tr>';

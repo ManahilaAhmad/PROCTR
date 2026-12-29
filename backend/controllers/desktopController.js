@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { getFileUrl } from '../middleware/upload.js';
 import { emitToSession } from '../socketRegistry.js';
 import { isAllowedLabIp, resolveLabNetwork } from '../middleware/labNetwork.js';
+import ensureCoordinatorTimetableSchema from '../service/coordinatorTimetableSchema.js';
 import { auditSecurityEvent, clientIp as requestClientIp } from '../middleware/security.js';
 
 /* ===========================================================
@@ -433,6 +434,13 @@ export const endLiveSession = async (req, res) => {
       `UPDATE live_exam_session SET status = 'COMPLETED' WHERE session_code = $1`,
       [codeUpper]
     );
+    await ensureCoordinatorTimetableSchema()
+      .then(() => pool.query(`
+        UPDATE exam SET conducted_at=NOW()
+        WHERE conducted_at IS NULL
+          AND exam_id=(SELECT exam_id FROM live_exam_session WHERE session_code=$1)
+      `, [codeUpper]))
+      .catch((error) => console.error('Session ended, but the exam was not marked as conducted:', error));
     await pool.query(`
       UPDATE network_access_request SET status='EXPIRED'
       WHERE live_session_id=(SELECT live_session_id FROM live_exam_session WHERE session_code=$1)

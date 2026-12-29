@@ -195,6 +195,11 @@ export const createExam = async (req, res) => {
     await pool.query('ALTER TABLE exam ADD COLUMN IF NOT EXISTS proposed_date DATE NULL');
     await pool.query('ALTER TABLE exam ADD COLUMN IF NOT EXISTS is_timetable_placeholder BOOLEAN NOT NULL DEFAULT FALSE');
 
+    await ensureCoordinatorTimetableSchema();
+    if (!['LabMid', 'LabFinal'].includes(exam_type)) {
+      return res.status(400).json({ status: 'error', message: 'Exam type must be Lab Mid or Lab Final.' });
+    }
+
     let targetCourseOfferingId = course_offering_id;
 
     if (!targetCourseOfferingId) {
@@ -220,7 +225,7 @@ export const createExam = async (req, res) => {
     }
 
     const result_check = await pool.query(
-      'SELECT exam_id, status FROM exam WHERE course_offering_id = $1 AND exam_type = $2 AND COALESCE(is_timetable_placeholder, FALSE) = FALSE LIMIT 1',
+      'SELECT exam_id, status FROM exam WHERE course_offering_id = $1 AND exam_type = $2 AND COALESCE(is_timetable_placeholder, FALSE) = FALSE AND conducted_at IS NULL LIMIT 1',
       [targetCourseOfferingId, exam_type]
     );
     if (result_check.rows.length > 0) {
@@ -234,7 +239,7 @@ export const createExam = async (req, res) => {
     const placeholder = await pool.query(
       `SELECT exam_id FROM exam
        WHERE course_offering_id=$1 AND exam_type=$2
-         AND COALESCE(is_timetable_placeholder, FALSE)=TRUE
+         AND COALESCE(is_timetable_placeholder, FALSE)=TRUE AND conducted_at IS NULL
        ORDER BY exam_id DESC LIMIT 1`,
       [targetCourseOfferingId, exam_type]
     );

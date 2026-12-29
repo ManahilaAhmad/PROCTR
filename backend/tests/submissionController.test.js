@@ -150,11 +150,23 @@ function uploadRequest() {
   };
 }
 
+// downloadFile trusts only the signed-in session (req.sessionUser), never ids
+// sent in the URL. Student 22 signs in as user 122 and teacher 33 as user 133.
+const STUDENT_USER_ID = '122';
+const TEACHER_USER_ID = '133';
+function sessionFor(identity = {}) {
+  if (identity.studentId) return { role: 'student', sub: identity.studentId === '22' ? STUDENT_USER_ID : '999' };
+  if (identity.teacherId) return { role: 'teacher', sub: identity.teacherId === '33' ? TEACHER_USER_ID : '999' };
+  return undefined;
+}
+
 function storedSubmission(overrides = {}) {
   return {
     submission_id: 44,
     student_id: 22,
     teacher_id: 33,
+    student_user_id: Number(STUDENT_USER_ID),
+    teacher_user_id: Number(TEACHER_USER_ID),
     course_offering_id: 55,
     registration_no: 'REG22',
     submitted_at: '2026-09-25T12:00:00.000Z',
@@ -386,7 +398,8 @@ for (const identity of [{ studentId: '22' }, { teacherId: '33' }]) {
     state.poolReplies = [[storedSubmission()]];
     const res = await invoke('downloadFile', {
       params: { submissionId: '44' },
-      query: { relativePath: 'src/answer.txt', download: 'true', ...identity }
+      query: { relativePath: 'src/answer.txt', download: 'true' },
+      sessionUser: sessionFor(identity)
     });
 
     assert.equal(res.statusCode, 200);
@@ -401,7 +414,8 @@ for (const identity of [{ studentId: '22' }, { teacherId: '33' }]) {
 test('preview streams the cloud file with inline disposition', async () => {
   state.poolReplies = [[storedSubmission()]];
   const res = await invoke('downloadFile', {
-    params: { submissionId: '44' }, query: { relativePath: 'src/answer.txt', studentId: '22' }
+    params: { submissionId: '44' }, query: { relativePath: 'src/answer.txt' },
+    sessionUser: sessionFor({ studentId: '22' })
   });
 
   assert.equal(res.statusCode, 200);
@@ -413,7 +427,8 @@ for (const query of [{ studentId: '99' }, { teacherId: '99' }, {}]) {
   test(`file download denies unauthorized identity ${JSON.stringify(query)}`, async () => {
     state.poolReplies = [[storedSubmission()]];
     const res = await invoke('downloadFile', {
-      params: { submissionId: '44' }, query: { relativePath: 'src/answer.txt', ...query }
+      params: { submissionId: '44' }, query: { relativePath: 'src/answer.txt' },
+      sessionUser: sessionFor(query)
     });
 
     assert.equal(res.statusCode, 403);
@@ -425,7 +440,8 @@ for (const relativePath of [REPORT_FILENAME, 'unlisted.txt', '../src/answer.txt'
   test(`ordinary file endpoint never reads ${relativePath}`, async () => {
     state.poolReplies = [[storedSubmission()]];
     const res = await invoke('downloadFile', {
-      params: { submissionId: '44' }, query: { relativePath, studentId: '22' }
+      params: { submissionId: '44' }, query: { relativePath },
+      sessionUser: sessionFor({ studentId: '22' })
     });
 
     assert.ok(res.statusCode >= 400 && res.statusCode < 500);
@@ -436,7 +452,8 @@ for (const relativePath of [REPORT_FILENAME, 'unlisted.txt', '../src/answer.txt'
 test('report endpoint lets only the owning teacher retrieve the manifest report', async () => {
   state.poolReplies = [[storedSubmission()]];
   const res = await invoke('downloadReport', {
-    params: { submissionId: '44', teacherId: '33' }, query: { download: 'true' }
+    params: { submissionId: '44', teacherId: '33' }, query: { download: 'true' },
+    sessionUser: sessionFor({ teacherId: '33' })
   });
 
   assert.equal(res.statusCode, 200);
@@ -448,7 +465,17 @@ test('report endpoint lets only the owning teacher retrieve the manifest report'
 
 test('report endpoint denies a different teacher before reading cloud data', async () => {
   state.poolReplies = [[storedSubmission()]];
-  const res = await invoke('downloadReport', { params: { submissionId: '44', teacherId: '99' } });
+  const res = await invoke('downloadReport', {
+    params: { submissionId: '44', teacherId: '99' }, sessionUser: sessionFor({ teacherId: '99' })
+  });
+
+  assert.equal(res.statusCode, 403);
+  assert.equal(state.reads.length, 0);
+});
+
+test('report endpoint denies a request without a signed-in session', async () => {
+  state.poolReplies = [[storedSubmission({ teacher_user_id: undefined })]];
+  const res = await invoke('downloadReport', { params: { submissionId: '44', teacherId: '33' } });
 
   assert.equal(res.statusCode, 403);
   assert.equal(state.reads.length, 0);
@@ -460,7 +487,8 @@ for (const handler of ['downloadFile', 'downloadReport']) {
     state.readError = Object.assign(new Error('Cloudinary asset fetch failed'), { status: 502 });
     const res = await invoke(handler, {
       params: { submissionId: '44', teacherId: '33' },
-      query: { relativePath: 'src/answer.txt', studentId: '22', download: 'true' }
+      query: { relativePath: 'src/answer.txt', download: 'true' },
+      sessionUser: sessionFor({ teacherId: '33' })
     });
 
     assert.equal(res.statusCode, 502);
@@ -478,7 +506,8 @@ for (const handler of ['getStudentOwnFiles', 'downloadFile', 'downloadReport']) 
     state.poolReplies = handler === 'getStudentSubmissionFiles' ? [[{ teacher_id: 33 }], [legacy]] : [[legacy]];
     const res = await invoke(handler, {
       params: { teacherId: '33', studentId: '22', courseOfferingId: '55', submissionId: '44' },
-      query: { relativePath: 'src/answer.txt', studentId: '22' }
+      query: { relativePath: 'src/answer.txt' },
+      sessionUser: handler === 'downloadReport' ? sessionFor({ teacherId: '33' }) : sessionFor({ studentId: '22' })
     });
 
     assert.equal(res.statusCode, 409);

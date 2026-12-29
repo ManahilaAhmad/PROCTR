@@ -279,7 +279,8 @@ CREATE TABLE exam (
     hod_comment         TEXT NULL,
     submitted_at        TIMESTAMP NULL,
     approved_at         TIMESTAMP NULL,
-    created_at          TIMESTAMP NOT NULL DEFAULT NOW()
+    created_at          TIMESTAMP NOT NULL DEFAULT NOW(),
+    conducted_at        TIMESTAMPTZ NULL
 );
 
 -- See note at top of file regarding question_paper / rubric split.
@@ -333,6 +334,7 @@ CREATE TABLE coordinator_exam_timetable (
     linked_schedule_id INT REFERENCES exam_schedule(schedule_id),
     created_at         TIMESTAMP NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMP NOT NULL DEFAULT NOW(),
+    is_archived        BOOLEAN NOT NULL DEFAULT FALSE,
     CHECK (end_time > start_time),
     UNIQUE (linked_exam_id),
     UNIQUE (linked_schedule_id)
@@ -340,7 +342,7 @@ CREATE TABLE coordinator_exam_timetable (
 
 CREATE UNIQUE INDEX unique_published_coordinator_exam_timetable
     ON coordinator_exam_timetable (course_offering_id, exam_type)
-    WHERE status = 'Published';
+    WHERE status = 'Published' AND NOT is_archived;
 
 CREATE TABLE invigilator_assignment (
     invigilator_assignment_id  INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
